@@ -1,0 +1,6 @@
+apiVersion: v2
+name: adversa
+description: Helm skeleton. Workload templates arrive with phase 1. Dev-mode vault is not used here.
+type: application
+version: 0.1.0
+appVersion: "0.0.0"

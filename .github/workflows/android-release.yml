@@ -1,0 +1,40 @@
+name: Android release
+on:
+  workflow_dispatch:
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install and sync
+        working-directory: apps/mobile
+        env:
+          HOSTED_CONSOLE_URL: ${{ vars.HOSTED_CONSOLE_URL }}
+        run: |
+          if [ -z "$HOSTED_CONSOLE_URL" ]; then
+            export HOSTED_CONSOLE_URL=https://adversa-eight.vercel.app
+          fi
+          npm install && npm run write-config && npx cap sync android
+      - name: Decode the upload keystore from the environment
+        run: printf '%s' "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > apps/mobile/android/upload.keystore
+      - name: Build the AAB
+        working-directory: apps/mobile/android
+        env:
+          ADVERSA_KEYSTORE_PATH: ${{ github.workspace }}/apps/mobile/android/upload.keystore
+          ADVERSA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ADVERSA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ADVERSA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease
+          # compileSdk 36, targetSdk 36, minSdk 24 from variables.gradle. JDK 17.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adversa-aab
+          path: apps/mobile/android/app/build/outputs/bundle/release/*.aab

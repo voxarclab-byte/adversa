@@ -1,0 +1,81 @@
+workflows:
+  ios-release:
+    name: Adversa iOS App Store Connect
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: arxion_asc
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.ramprakash.adversa
+      vars:
+        APP_ID: com.ramprakash.adversa
+        BUNDLE_ID: com.ramprakash.adversa
+        APP_STORE_APPLE_ID: 6841237156
+        HOSTED_CONSOLE_URL: https://adversa-eight.vercel.app
+        XCODE_WORKSPACE: apps/mobile/ios/App/App.xcworkspace
+        XCODE_SCHEME: App
+      node: 22
+      xcode: 16
+      cocoapods: default
+    scripts:
+      - name: Install mobile dependencies
+        script: cd apps/mobile && npm install
+      - name: Point the shell at the hosted console
+        script: cd apps/mobile && npm run write-config && npx cap sync ios
+      - name: Install CocoaPods
+        script: cd apps/mobile/ios/App && pod install
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Increment build number
+        script: |
+          cd apps/mobile/ios/App
+          LATEST_STORE=$(app-store-connect get-latest-app-store-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          LATEST_TF=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 0)
+          LATEST=$(( ${LATEST_STORE:-0} > ${LATEST_TF:-0} ? ${LATEST_STORE:-0} : ${LATEST_TF:-0} ))
+          agvtool new-version -all $((LATEST + 1))
+      - name: Build signed IPA
+        script: |
+          xcode-project build-ipa \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
+
+  android-release:
+    name: Adversa Android AAB
+    max_build_duration: 60
+    instance_type: linux_x2
+    environment:
+      groups:
+        - adversa_android
+      android_signing:
+        - adversa_keystore
+      vars:
+        PACKAGE_NAME: com.ramprakash.adversa
+        HOSTED_CONSOLE_URL: https://adversa-eight.vercel.app
+      node: 22
+      java: 17
+    scripts:
+      - name: Install mobile dependencies
+        script: cd apps/mobile && npm install
+      - name: Point the shell at the hosted console
+        script: cd apps/mobile && npm run write-config && npx cap sync android
+      - name: Build the release AAB
+        script: |
+          export ADVERSA_KEYSTORE_PATH="$CM_KEYSTORE_PATH"
+          export ADVERSA_KEYSTORE_PASSWORD="$CM_KEYSTORE_PASSWORD"
+          export ADVERSA_KEY_ALIAS="$CM_KEY_ALIAS"
+          export ADVERSA_KEY_PASSWORD="$CM_KEY_PASSWORD"
+          cd apps/mobile/android && ./gradlew bundleRelease
+          # compileSdk 36, targetSdk 36, minSdk 24 from variables.gradle. JDK 17.
+    artifacts:
+      - apps/mobile/android/app/build/outputs/bundle/release/*.aab

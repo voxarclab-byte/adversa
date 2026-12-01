@@ -1,0 +1,47 @@
+# Skeleton values. No templates render workloads yet.
+# Egress stays closed except for the model gateway. [SECURITY]
+
+egress:
+  defaultDeny: true
+  gatewayOnly: true
+
+vault:
+  external: true
+  address: ""
+
+objectStorage:
+  bucket: redteam-evidence
+  encryptHarmfulOutputs: true
+
+residency: canada
+
+offline:
+  enabled: false
+  localModelUrl: ""
+
+deployment:
+  modes:
+    - vpc
+    - on-prem
+    - offline
+
+services:
+  - console
+  - api
+  - orchestrator
+  - connectors
+  - attack-engine
+  - sandbox-runner
+  - scoring
+  - reporting
+  - remediation
+  - monitoring-ingest
+  - model-gateway
+  - demo-chatbot
+  - demo-rag
+  - demo-agent
+
+images:
+  repository: adversa
+  tag: local
+  pullPolicy: IfNotPresent

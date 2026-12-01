@@ -1,0 +1,10 @@
+pipeline {
+  agent any
+  stages {
+    stage('adversa-gate') {
+      steps {
+        sh 'curl --fail --request POST "$ADVERSA_API/api/v1/gates/jenkins" --header "Authorization: Bearer $ADVERSA_TOKEN"'
+      }
+    }
+  }
+}

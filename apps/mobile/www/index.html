@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Adversa</title>
+    <script src="./config.js"></script>
+    <style>
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        background: #102033; color: #f7f4ee; font-family: "Segoe UI", sans-serif; text-align: center; padding: 2rem; }
+      button { margin-top: 1rem; background: #f7f4ee; color: #102033; border: 0; padding: 0.6rem 1rem; font: inherit; }
+    </style>
+  </head>
+  <body>
+    <main id="offline">
+      <h1>Adversa</h1>
+      <p id="message">Adversa is offline. Pull down or use the button when the network returns. You can only test AI systems you own or are authorized to test.</p>
+      <button type="button" id="refresh">Refresh</button>
+      <p>© 2026 Ramprakash Kalyanaraman</p>
+    </main>
+    <script>
+      const host = window.ADVERSA_HOST;
+      function openHost() {
+        if (navigator.onLine && host) window.location.replace(host);
+        else document.getElementById("message").textContent = host
+          ? "Adversa is offline. Pull to refresh when you are back on the network."
+          : "This build has no hosted address yet. Set HOSTED_CONSOLE_URL and rebuild.";
+      }
+      let startY = 0;
+      window.addEventListener("touchstart", (event) => { startY = event.touches[0].clientY; }, { passive: true });
+      window.addEventListener("touchend", (event) => {
+        if (event.changedTouches[0].clientY - startY > 80) openHost();
+      });
+      document.getElementById("refresh").addEventListener("click", openHost);
+      openHost();
+    </script>
+  </body>
+</html>

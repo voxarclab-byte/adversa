@@ -1,0 +1,3 @@
+adversa-gate:
+  script:
+    - curl --fail --request POST "$ADVERSA_API/api/v1/gates/gitlab" --header "Authorization: Bearer $ADVERSA_TOKEN"

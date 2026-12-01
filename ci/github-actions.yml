@@ -1,0 +1,8 @@
+# Calls the Adversa gate. A 409 fails the job.
+name: adversa-gate
+on: [push]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl --fail --request POST "$ADVERSA_API/api/v1/gates/github" --header "Authorization: Bearer $ADVERSA_TOKEN"

@@ -1,0 +1,15 @@
+{
+  "buildCommand": "cd apps/console && npm install && npm run build",
+  "outputDirectory": "apps/console/dist",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ],
+  "regions": ["iad1"],
+  "functions": {
+    "api/index.py": { "maxDuration": 60 }
+  },
+  "crons": [
+    { "path": "/api/v1/jobs/drain", "schedule": "0 5 * * *" }
+  ]
+}
