@@ -4,6 +4,7 @@ import { Me, Target, api } from "./api";
 import { Badge, CopyValue, Empty, IntervalBar, statusTone } from "./ui";
 import { CONTACT_EMAIL } from "./contact";
 import { nativeActive, prepareFindingAlerts, shareText, unlockSession, useOffline, usePullToRefresh } from "./native";
+import { ResearchLab } from "./ResearchLab";
 
 const NAV = [
   ["Dashboard", "/"],
@@ -18,6 +19,7 @@ const NAV = [
   ["Regression", "/regression"],
   ["Monitoring", "/monitoring"],
   ["Leaderboard", "/leaderboard"],
+  ["Research lab", "/research"],
   ["Administration", "/admin"],
 ] as const;
 
@@ -104,6 +106,7 @@ export function App() {
             <Route path="/regression" element={me ? <Regression /> : <Navigate to="/onboarding" replace />} />
             <Route path="/monitoring" element={me ? <Monitoring /> : <Navigate to="/onboarding" replace />} />
             <Route path="/leaderboard" element={me ? <Leaderboard /> : <Navigate to="/onboarding" replace />} />
+            <Route path="/research" element={<ResearchLab />} />
             <Route path="/admin" element={me ? <Admin me={me} onChange={setMe} /> : <Navigate to="/onboarding" replace />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="/terms" element={<Terms />} />
@@ -126,6 +129,7 @@ function Dashboard() {
     <section>
       <h2>Dashboard</h2>
       <p className="lede">{body.workspace_name}. Scores on this workspace use the {body.judge_label}. Quality mode is {body.quality_mode}. Cheap models are {body.cheap_tier}.</p>
+      <p>Public proof-of-concept trials are in the <Link to="/research">Research lab</Link>.</p>
       <div className="metrics">
         <article className="metric"><span>Targets</span><p>{body.targets}</p></article>
         <article className="metric"><span>Pending reviews</span><p>{body.pending_reviews}</p></article>
@@ -202,6 +206,7 @@ function Onboarding({ me, onChange }: { me: Me | null; onChange: (me: Me | null)
       <img className="brand-logo" src="/brand/adversa-logo-light.svg" alt="Adversa" />
       <h2>{mode === "sign-in" ? "Sign in" : "Create a workspace"}</h2>
       <p>A new workspace makes you the owner. The seeded Adversa Demo workspace is already available for the demo.</p>
+      <p>The public <Link to="/research">Research lab</Link> collects proof-of-concept experiments. You can read it without an account.</p>
       <button type="button" className="secondary" onClick={() => setMode(mode === "sign-in" ? "create" : "sign-in")}>
         {mode === "sign-in" ? "Create a workspace instead" : "Use an existing account"}
       </button>

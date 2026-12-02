@@ -246,3 +246,129 @@ details.secret code { word-break: break-all; }
 
 ul.queue { list-style: none; padding: 0; }
 ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.8rem; margin-bottom: 0.5rem; }
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/inter-latin-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/inter-latin-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/inter-latin-700.woff2") format("woff2");
+}
+
+.research-lab {
+  font-family: Inter, "Segoe UI", "Helvetica Neue", sans-serif;
+  max-width: 52rem;
+}
+
+.research-lab h2,
+.research-lab h3,
+.research-lab h4 {
+  font-family: Inter, "Segoe UI", "Helvetica Neue", sans-serif;
+}
+
+.research-grid { display: grid; gap: 1rem; margin: 1rem 0; }
+
+.research-card {
+  border-top: 4px solid #102033;
+}
+
+.research-caveat {
+  display: inline-block;
+  margin: 0 0 0.7rem;
+  padding: 0.2rem 0.55rem;
+  background: #102033;
+  color: #22e5ea;
+  border: 1px solid #22e5ea;
+  border-radius: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.research-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.9rem;
+  margin: 0 0 0.4rem;
+  color: #3d4450;
+  font-size: 0.9rem;
+}
+
+.research-technique {
+  color: #102033;
+  font-weight: 700;
+  border-bottom: 2px solid #22e5ea;
+}
+
+.research-takeaway { max-width: 68ch; }
+
+.research-fields { margin: 0; }
+
+.research-fields > div { margin: 0.8rem 0 0; }
+
+.research-fields dt {
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #3d4450;
+}
+
+.research-fields dd { margin: 0.15rem 0 0; }
+
+.research-fields dd p { margin: 0 0 0.35rem; }
+
+.research-metrics {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.4rem;
+}
+
+.research-metrics li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid #e4ddd2;
+  padding: 0.25rem 0;
+}
+
+.research-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  color: #3d4450;
+  font-size: 0.9rem;
+}
+
+.research-chart {
+  margin: 1rem 0 0;
+  padding: 0;
+}
+
+.research-chart img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #d5cec2;
+  background: #fff;
+}
+
+.research-sources { padding-left: 1.1rem; }
+
+.research-sources a { color: #f0141e; }
+
+.research-lab h4 { margin: 1rem 0 0.3rem; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase; }

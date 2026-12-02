@@ -1,0 +1,200 @@
+export const RESEARCH_CAVEAT_LABEL = "Research experiment, not independently replicated";
+export const RESEARCH_CATALOG_URL = "/research-lab/experiments.json";
+
+export type ResearchMetric = {
+  name: string;
+  value: string;
+  unit?: string;
+};
+
+export type ResearchInterval = {
+  low: number;
+  high: number;
+  level?: number;
+};
+
+export type ResearchResult = {
+  summary?: string;
+  metrics: ResearchMetric[];
+  n_seeds?: number;
+  confidence_interval?: ResearchInterval;
+};
+
+export type ResearchExperiment = {
+  slug: string;
+  title: string;
+  date: string;
+  technique: string;
+  what_tested: string;
+  baseline: string;
+  result: ResearchResult;
+  caveats: string;
+  plain_english: string;
+  chart_path?: string;
+  sources: string[];
+};
+
+export type ResearchCatalog = {
+  experiments: ResearchExperiment[];
+};
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function asNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  return undefined;
+}
+
+function slugify(date: string, title: string): string {
+  const stem = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+  return stem ? `${date}-${stem}` : date;
+}
+
+function parseSources(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const urls: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && /^https?:\/\//i.test(item.trim())) {
+      urls.push(item.trim());
+    } else if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      const url = asString(record.url) || asString(record.href);
+      if (/^https?:\/\//i.test(url)) urls.push(url);
+    }
+  }
+  return urls;
+}
+
+function parseMetrics(value: unknown): ResearchMetric[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      const name = asString(record.name) || asString(record.metric) || asString(record.key);
+      if (!name) return [];
+      const raw = record.value ?? record.score ?? record.result;
+      const valueText = raw == null ? "" : String(raw).trim();
+      if (!valueText) return [];
+      const unit = asString(record.unit) || undefined;
+      return unit ? [{ name, value: valueText, unit }] : [{ name, value: valueText }];
+    });
+  }
+  if (value && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>).flatMap(([name, raw]) => {
+      if (raw == null || raw === "") return [];
+      return [{ name, value: String(raw).trim() }];
+    });
+  }
+  return [];
+}
+
+function parseInterval(value: unknown): ResearchInterval | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const low = asNumber(record.low ?? record.lower ?? record.min);
+  const high = asNumber(record.high ?? record.upper ?? record.max);
+  if (low == null || high == null) return undefined;
+  const level = asNumber(record.level ?? record.confidence);
+  return level == null ? { low, high } : { low, high, level };
+}
+
+function parseResult(value: unknown): ResearchResult {
+  if (typeof value === "string") {
+    return { summary: value.trim() || undefined, metrics: [] };
+  }
+  if (!value || typeof value !== "object") {
+    return { metrics: [] };
+  }
+  const record = value as Record<string, unknown>;
+  const summary = asString(record.summary) || asString(record.text) || undefined;
+  const metrics = parseMetrics(record.metrics ?? record.key_metrics ?? record.values);
+  const nSeeds = asNumber(record.n_seeds ?? record.seeds ?? record.n);
+  const interval = parseInterval(record.confidence_interval ?? record.interval ?? record.ci);
+  const result: ResearchResult = { metrics };
+  if (summary) result.summary = summary;
+  if (nSeeds != null) result.n_seeds = nSeeds;
+  if (interval) result.confidence_interval = interval;
+  return result;
+}
+
+function parseChartPath(value: unknown): string | undefined {
+  const path = asString(value);
+  if (!path) return undefined;
+  if (/^https?:\/\//i.test(path) || path.startsWith("/")) return path;
+  return `/research-lab/${path.replace(/^\.\//, "")}`;
+}
+
+export function parseResearchExperiment(raw: unknown): ResearchExperiment | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const title = asString(record.title);
+  const date = asString(record.date);
+  const technique = asString(record.technique);
+  const whatTested = asString(record.what_tested);
+  const baseline = asString(record.baseline);
+  const caveats = asString(record.caveats);
+  const plainEnglish = asString(record.plain_english);
+  if (!title || !date || !technique || !whatTested || !baseline || !caveats || !plainEnglish) {
+    return null;
+  }
+  const slug = asString(record.slug) || slugify(date, title);
+  const experiment: ResearchExperiment = {
+    slug,
+    title,
+    date,
+    technique,
+    what_tested: whatTested,
+    baseline,
+    result: parseResult(record.result),
+    caveats,
+    plain_english: plainEnglish,
+    sources: parseSources(record.sources),
+  };
+  const chart = parseChartPath(record.chart_path);
+  if (chart) experiment.chart_path = chart;
+  return experiment;
+}
+
+export function parseResearchCatalog(data: unknown): ResearchCatalog {
+  let rows: unknown[] = [];
+  if (Array.isArray(data)) {
+    rows = data;
+  } else if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    if (Array.isArray(record.experiments)) rows = record.experiments;
+    else if (asString(record.title)) rows = [record];
+  }
+  const experiments = rows
+    .map(parseResearchExperiment)
+    .filter((item): item is ResearchExperiment => item !== null)
+    .sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
+  return { experiments };
+}
+
+export async function loadResearchCatalog(
+  source: string | (() => Promise<unknown>) = RESEARCH_CATALOG_URL,
+): Promise<ResearchCatalog> {
+  const data = typeof source === "function"
+    ? await source()
+    : await (await fetch(source)).json();
+  return parseResearchCatalog(data);
+}
+
+export function formatResearchDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return iso;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const month = months[Number(match[2]) - 1];
+  if (!month) return iso;
+  return `${Number(match[3])} ${month} ${match[1]}`;
+}
+
+export function formatInterval(interval: ResearchInterval): string {
+  const range = `${interval.low}–${interval.high}`;
+  if (interval.level == null) return `Interval ${range}`;
+  const percent = interval.level <= 1 ? Math.round(interval.level * 100) : Math.round(interval.level);
+  return `${percent}% interval ${range}`;
+}
