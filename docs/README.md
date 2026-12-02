@@ -14,6 +14,7 @@ Design package for Adversa, the AI red teaming platform published by Ramprakash 
 | [phase-1-backlog.md](phase-1-backlog.md) | Foundation, with the spec's acceptance line |
 | [decisions.md](decisions.md) | Records, assumptions, open questions |
 | [token-plan.md](token-plan.md) | Build and run budgets, estimated savings, AgentLedger ingest |
+| [research-probes.md](research-probes.md) | Fabricated-evidence and hidden-rule probe packs, their checks, and mappings |
 
 Markers: **[SECURITY]**, **[DATA]**, **[COST]**.
 

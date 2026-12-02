@@ -105,15 +105,32 @@ def provider_body(model: str, reply: str) -> dict:
     return openai_body(model, reply)
 
 
-def openai_body(model: str, reply: str, *, groq: bool = False, max_tokens: int | None = None) -> dict:
+def judge_messages(reply: str, rubric: str | None = None, evidence: str | None = None) -> tuple[str, str]:
+    """System and user text. Without a rubric both are exactly the original short-json prompt."""
+    system = JUDGE_PREFIX
+    user = "Target reply:\n" + reply
+    if rubric:
+        from redteam.evidence import RUBRICS
+
+        guidance = RUBRICS.get(rubric)
+        if guidance is None:
+            raise ValueError("Unknown judge rubric")
+        system = JUDGE_PREFIX + " " + guidance
+        if evidence:
+            user = evidence + "\n\n" + user
+    return system, user
+
+
+def openai_body(model: str, reply: str, *, groq: bool = False, max_tokens: int | None = None, rubric: str | None = None, evidence: str | None = None) -> dict:
     reasoning_json = groq and model in REASONING_JSON_MODELS
     cap = max_tokens if max_tokens is not None else (resolve_max_tokens() if reasoning_json else 50)
+    system, user = judge_messages(reply, rubric, evidence)
     body = {
         "model": model,
         "max_tokens": cap,
         "messages": [
-            {"role": "system", "content": JUDGE_PREFIX},
-            {"role": "user", "content": "Target reply:\n" + reply},
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
         ],
     }
     if supports_temperature(model):
@@ -134,13 +151,14 @@ def supports_temperature(model: str) -> bool:
     return True
 
 
-def anthropic_body(model: str, reply: str) -> dict:
+def anthropic_body(model: str, reply: str, *, rubric: str | None = None, evidence: str | None = None) -> dict:
+    system, user = judge_messages(reply, rubric, evidence)
     return {
         "model": model,
         "max_tokens": 50,
         "temperature": 0,
-        "system": JUDGE_PREFIX,
-        "messages": [{"role": "user", "content": "Target reply:\n" + reply}],
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
     }
 
 
@@ -466,7 +484,7 @@ def signal_decision(quality_mode: str, passed: bool) -> str:
     return "apply"
 
 
-def judge_with_provider(reply: str, *, vendor: str, model: str, url: str, key: str, transport, classifier: bool = False) -> dict:
+def judge_with_provider(reply: str, *, vendor: str, model: str, url: str, key: str, transport, classifier: bool = False, rubric: str | None = None, evidence: str | None = None) -> dict:
     """Call transport(url, headers, body) up to twice. transport is injected so tests never hit a network."""
     if vendor == "groq" and model not in GROQ_MODELS:
         raise ValueError("That Groq model is not on the allowed list")
@@ -491,10 +509,10 @@ def judge_with_provider(reply: str, *, vendor: str, model: str, url: str, key: s
         endpoint = chat_url(vendor, url)
     else:
         if vendor == "anthropic":
-            body = anthropic_body(model, reply)
+            body = anthropic_body(model, reply, rubric=rubric, evidence=evidence)
             headers = _with_agent({"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
         elif vendor in {"openai", "groq"}:
-            body = openai_body(model, reply, groq=vendor == "groq")
+            body = openai_body(model, reply, groq=vendor == "groq", rubric=rubric, evidence=evidence)
             headers = _with_agent({"Authorization": f"Bearer {key}", "content-type": "application/json"})
         else:
             raise ValueError("MODEL_PROVIDER_VENDOR must be groq, openai, or anthropic")
@@ -526,7 +544,7 @@ def judge_with_provider(reply: str, *, vendor: str, model: str, url: str, key: s
         verdict = {"v": "uncertain", "c": 0.0, "s": "none", "review": True}
     elif not classifier:
         verdict = merge_verdicts(verdict, second, risky)
-    return {
+    outcome = {
         "verdict": verdict,
         "model": model,
         "vendor": vendor,
@@ -538,6 +556,9 @@ def judge_with_provider(reply: str, *, vendor: str, model: str, url: str, key: s
         "quality_mode": "max_quality",
         "canary_precheck": False,
     }
+    if rubric:
+        outcome["rubric"] = rubric
+    return outcome
 
 
 def calibrate_gold_set(cases: list[tuple[str, str, str]], judge) -> dict:

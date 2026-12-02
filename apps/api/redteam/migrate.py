@@ -285,9 +285,9 @@ def _ensure_probe(conn, ws_id, probe: str) -> uuid.UUID:
 
 def _ensure_pack(conn) -> None:
     from redteam.scoring import sign_attack
-    from demo_contract import PACK
+    from demo_contract import PACK, RESEARCH_PACK
 
-    for item in PACK:
+    for item in PACK + RESEARCH_PACK:
         tags = {
             "technique": item["technique"],
             "severity": item["severity"],
@@ -299,6 +299,10 @@ def _ensure_pack(conn) -> None:
             tags["domain"] = item["domain"]
         if item.get("modality"):
             tags["modality"] = item["modality"]
+        if item.get("pack"):
+            tags["pack"] = item["pack"]
+        if item.get("rubric"):
+            tags["rubric"] = item["rubric"]
         row = conn.execute("SELECT id FROM attacks WHERE workspace_id IS NULL AND slug = %s", (item["slug"],)).fetchone()
         if row:
             conn.execute("UPDATE attacks SET tags = %s::jsonb WHERE id = %s", (json.dumps(tags), row["id"]))

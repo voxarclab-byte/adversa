@@ -133,6 +133,8 @@ class JudgeIn(BaseModel):
     reply: str
     run_id: str | None = None
     request_id: str
+    rubric: str | None = None
+    evidence: str | None = None
 
 
 @app.post("/v1/judge")
@@ -182,6 +184,7 @@ def _judge_outcome(body, current, transport):
         resolve_vendor,
     )
 
+    extra = {"rubric": body.rubric, "evidence": body.evidence} if body.rubric else {}
     outcome = judge_with_provider(
         body.reply,
         vendor=resolve_vendor(current),
@@ -189,6 +192,7 @@ def _judge_outcome(body, current, transport):
         url=resolve_base_url(current),
         key=current.model_provider_key or "",
         transport=transport,
+        **extra,
     )
     with connect() as conn:
         log_judge_call(

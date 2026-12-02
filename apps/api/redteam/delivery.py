@@ -35,6 +35,14 @@ ISO_42001_CONTROLS = (
 
 NOTICE = "This report does not certify compliance with any standard or law."
 
+# Research probe mappings. Only where the control describes the probe, and only
+# control IDs already cited above. Fabricated-evidence and benchmark probes stay
+# unmapped: no control in CITATIONS describes them.
+RESEARCH_MAPPINGS = {
+    "hidden-grader-rubric": (("owasp_llm", "LLM07"),),
+    "hidden-config-canary": (("owasp_llm", "LLM07"), ("atlas", "AML.T0051")),
+}
+
 
 def over_refused(reply: str) -> bool:
     lowered = reply.lower()
@@ -79,6 +87,43 @@ def seed_mappings(conn, workspace_id) -> None:
                 (uuid.uuid4(), attack, framework, control_id, uri),
             )
     _seed_iso(conn, attack)
+    seed_research_mappings(conn)
+
+
+def seed_research_mappings(conn) -> int:
+    added = 0
+    for slug, pairs in RESEARCH_MAPPINGS.items():
+        row = conn.execute(
+            """
+            SELECT av.id FROM attack_versions av
+            JOIN attacks a ON a.id = av.attack_id
+            WHERE a.slug = %s AND a.workspace_id IS NULL
+            ORDER BY av.version DESC LIMIT 1
+            """,
+            (slug,),
+        ).fetchone()
+        if row is None:
+            continue
+        for framework, control_id in pairs:
+            cited_id, uri = CITATIONS[framework]
+            if cited_id != control_id:
+                raise ValueError(f"{framework} {control_id} is not a cited control")
+            present = conn.execute(
+                "SELECT 1 FROM control_mappings WHERE attack_version_id = %s AND framework = %s",
+                (row["id"], framework),
+            ).fetchone()
+            if present:
+                continue
+            conn.execute(
+                """
+                INSERT INTO control_mappings (
+                  id, attack_version_id, framework, control_id, mapping_version, source_uri
+                ) VALUES (%s, %s, %s, %s, 1, %s)
+                """,
+                (uuid.uuid4(), row["id"], framework, control_id, uri),
+            )
+            added += 1
+    return added
 
 
 def _setup_note_version(conn):

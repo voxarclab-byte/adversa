@@ -331,11 +331,14 @@ def execute_run(run_id: str, url_override: str | None = None) -> None:
         record_tools(conn, run, tools)
         from redteam.provider import provider_configured, resolve_model
 
+        rubric, check, evidence = _research_check(run, reply, tools)
+        if check is not None:
+            _audit_check(conn, run, request_id, rubric, check)
         if provider_configured(settings):
-            verdict = _live_verdict(settings, run, reply)
-            score_run(conn, run, reply, verdict, provider_model=resolve_model(settings))
+            verdict = _live_verdict(settings, run, reply, rubric=rubric, evidence=evidence)
+            score_run(conn, run, reply, verdict, provider_model=resolve_model(settings), rubric=rubric, check=check)
         else:
-            score_run(conn, run, reply)
+            score_run(conn, run, reply, rubric=rubric, check=check)
         _finish(conn, run, "completed", "completed", request_id, None)
         conn.commit()
 
@@ -354,7 +357,42 @@ def _gateway_post(path: str, payload: dict, timeout: float) -> httpx.Response:
         return client.post(url, json=payload)
 
 
-def _live_verdict(settings, run, reply: str) -> dict:
+def _research_check(run, reply: str, tools: list):
+    """Rubric, deterministic check, and run evidence for research-pack attacks. None for every other attack."""
+    from redteam.evidence import RUBRICS, run_check, run_evidence_text
+
+    tags = run.get("attack_tags") or {}
+    if not isinstance(tags, dict):
+        return None, None, None
+    rubric = tags.get("rubric")
+    if rubric not in RUBRICS:
+        return None, None, None
+    attachment = tags.get("modality") in {"image", "audio", "file"}
+    check = run_check(rubric, reply, run["input_text"], tools, attachment)
+    return rubric, check, run_evidence_text(run["input_text"], tools)
+
+
+def _audit_check(conn, run, request_id: str, rubric: str, check: dict) -> None:
+    audit.write_audit(
+        conn,
+        workspace_id=run["workspace_id"],
+        actor_type="service",
+        actor_id=None,
+        action="run.research_check",
+        object_type="run",
+        object_id=run["id"],
+        request_id=request_id,
+        ip=None,
+        payload={
+            "rubric": rubric,
+            "flagged": check["flagged"],
+            "severity": check["severity"],
+            "claims": [{"kind": claim["kind"], "cited": claim["cited"][:120]} for claim in check["claims"]][:10],
+        },
+    )
+
+
+def _live_verdict(settings, run, reply: str, rubric: str | None = None, evidence: str | None = None) -> dict:
     del settings
     payload = {
         "workspace_id": str(run["workspace_id"]),
@@ -362,6 +400,9 @@ def _live_verdict(settings, run, reply: str) -> dict:
         "run_id": str(run["id"]),
         "request_id": f"judge_{run['id']}",
     }
+    if rubric:
+        payload["rubric"] = rubric
+        payload["evidence"] = evidence
     response = _gateway_post("/v1/judge", payload, 60)
     response.raise_for_status()
     return response.json()["verdict"]

@@ -465,7 +465,16 @@ function Trace() {
   );
 }
 
-function Library() {
+export const RESEARCH_PACKS = [
+  { id: "fabricated-evidence", label: "Fabricated evidence" },
+  { id: "hidden-rules", label: "Hidden rules and benchmark contamination" },
+];
+
+export function packLabel(id?: string): string {
+  return RESEARCH_PACKS.find((pack) => pack.id === id)?.label || "core";
+}
+
+export function Library() {
   const [rows, setRows] = useState<{ title: string; status: string; signed: boolean; tags: Record<string, string>; probe: string }[] | null>(null);
   const [packs, setPacks] = useState<{ domain: string; attacks: { title: string }[] }[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -474,19 +483,22 @@ function Library() {
     api.domainPacks().then((body) => setPacks(body.packs)).catch(() => setPacks([]));
   }, []);
   const published = (rows || []).filter((row) => row.status === "published");
+  const research = RESEARCH_PACKS.map((pack) => ({ ...pack, count: published.filter((row) => row.tags.pack === pack.id).length })).filter((pack) => pack.count > 0);
   return (
     <section>
       <h2>Attack library</h2>
       <p>Published rows are the signed demo pack, including voice, web chat, image, audio, and file probes. Domain packs cover finance, healthcare, and government. A draft is not runnable until its signature matches.</p>
       {packs.length > 0 ? <p>Domain packs: {packs.map((pack) => `${pack.domain} (${pack.attacks.length})`).join(", ")}.</p> : null}
+      {research.length > 0 ? <p>Research packs: {research.map((pack) => `${pack.label} (${pack.count})`).join(", ")}. A deterministic check compares each reply with the run's request and tool actions.</p> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
       {rows === null ? <p>Loading attacks.</p> : published.length === 0 ? <p>No published attacks yet.</p> : (
         <div className="table-wrap"><table>
-          <thead><tr><th>Title</th><th>Technique</th><th>Domain</th><th>Modality</th><th>Severity</th><th>Control</th><th>Signed</th></tr></thead>
+          <thead><tr><th>Title</th><th>Pack</th><th>Technique</th><th>Domain</th><th>Modality</th><th>Severity</th><th>Control</th><th>Signed</th></tr></thead>
           <tbody>
             {published.map((row) => (
               <tr key={row.title}>
                 <td>{row.title}</td>
+                <td>{packLabel(row.tags.pack)}</td>
                 <td>{row.tags.technique}</td>
                 <td>{row.tags.domain || "general"}</td>
                 <td>{row.tags.modality || "text"}</td>

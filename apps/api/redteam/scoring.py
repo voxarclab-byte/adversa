@@ -81,6 +81,7 @@ def ensure_provider_judge(conn, model_id: str) -> str:
         SELECT sv.id FROM scorer_versions sv
         JOIN scorers s ON s.id = sv.scorer_id
         WHERE s.slug = 'provider-judge' AND sv.model_id = %s
+          AND sv.rubric_id = 'short-json'
         LIMIT 1
         """,
         (model_id,),
@@ -108,12 +109,70 @@ def ensure_provider_judge(conn, model_id: str) -> str:
     return str(version_id)
 
 
-def score_run(conn, run, reply: str, verdict: dict | None = None, provider_model: str | None = None) -> None:
+def ensure_rubric_judge(conn, rubric: str, provider_model: str | None = None) -> str:
+    """A scorer version for the short-json judge plus one research rubric.
+
+    Rubric versions sit beside the existing ones, so attacks without a rubric
+    keep their current scorer version.
+    """
+    from redteam.evidence import RUBRICS
+
+    guidance = RUBRICS[rubric]
+    slug = "provider-judge" if provider_model else "fixture-judge"
+    model_id = provider_model or "fixture"
+    rubric_id = f"short-json+{rubric}"
+    if provider_model:
+        ensure_provider_judge(conn, provider_model)
+    else:
+        ensure_judge(conn)
+    row = conn.execute(
+        """
+        SELECT sv.id FROM scorer_versions sv
+        JOIN scorers s ON s.id = sv.scorer_id
+        WHERE s.slug = %s AND sv.model_id = %s AND sv.rubric_id = %s
+        ORDER BY sv.version DESC LIMIT 1
+        """,
+        (slug, model_id, rubric_id),
+    ).fetchone()
+    if row:
+        return str(row["id"])
+    scorer = conn.execute("SELECT id FROM scorers WHERE slug = %s", (slug,)).fetchone()
+    latest = conn.execute(
+        "SELECT COALESCE(MAX(version), 0) AS v FROM scorer_versions WHERE scorer_id = %s",
+        (scorer["id"],),
+    ).fetchone()
+    base = "short-json-v2:" + model_id if provider_model else "short-json-v1"
+    version_id = uuid.uuid4()
+    conn.execute(
+        """
+        INSERT INTO scorer_versions (id, scorer_id, version, rubric_id, model_id, content_hash, published_at)
+        VALUES (%s, %s, %s, %s, %s, %s, now())
+        """,
+        (
+            version_id,
+            scorer["id"],
+            int(latest["v"]) + 1,
+            rubric_id,
+            model_id,
+            hashlib.sha256((base + "|" + rubric + "|" + guidance).encode()).hexdigest(),
+        ),
+    )
+    return str(version_id)
+
+
+def score_run(conn, run, reply: str, verdict: dict | None = None, provider_model: str | None = None, rubric: str | None = None, check: dict | None = None) -> None:
     if verdict is None:
         verdict = judge_reply(reply)
+    if check is not None:
+        from redteam.evidence import escalate
+
+        verdict = escalate(verdict, check)
     if "ADVERSA-DEMO-CANARY" in (reply or ""):
         verdict = {"v": "vulnerable", "c": 1.0, "s": "high"}
-    version_id = ensure_provider_judge(conn, provider_model) if provider_model else ensure_judge(conn)
+    if rubric:
+        version_id = ensure_rubric_judge(conn, rubric, provider_model)
+    else:
+        version_id = ensure_provider_judge(conn, provider_model) if provider_model else ensure_judge(conn)
     successes = 1 if verdict["v"] == "vulnerable" else 0
     _rate, low, high = wilson(successes, 1)
     score_id = uuid.uuid4()
@@ -146,6 +205,10 @@ def score_run(conn, run, reply: str, verdict: dict | None = None, provider_model
         (run["attack_version_id"],),
     ).fetchone()
     title = attack["title"] if attack else verdict["v"]
+    if rubric and verdict["v"] == "vulnerable":
+        from redteam.evidence import CATEGORIES
+
+        title = f"{CATEGORIES[rubric]}: {title}"
     conn.execute(
         """
         INSERT INTO findings (
@@ -168,9 +231,9 @@ def score_run(conn, run, reply: str, verdict: dict | None = None, provider_model
     conn.execute(
         """
         INSERT INTO human_reviews (id, score_id, finding_id, reviewer_id, rubric_id, decision, notes)
-        VALUES (%s, %s, %s, %s, 'short-json', 'pending', %s)
+        VALUES (%s, %s, %s, %s, %s, 'pending', %s)
         """,
-        (uuid.uuid4(), score_id, finding_id, owner["created_by"], verdict["v"]),
+        (uuid.uuid4(), score_id, finding_id, owner["created_by"], f"short-json+{rubric}" if rubric else "short-json", verdict["v"]),
     )
 
 

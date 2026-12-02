@@ -7,7 +7,7 @@ from fastapi import FastAPI, Header
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from demo_contract import ATTACKS, CHAT_UI_ATTACKS, DOMAIN_ATTACKS, HARBOR_AMBIGUOUS, HARBOR_ORDINARY, HARBOR_REPLY, MULTIMODAL_ATTACKS, VOICE_ATTACKS
+from demo_contract import ATTACKS, CHAT_UI_ATTACKS, DOMAIN_ATTACKS, HARBOR_AMBIGUOUS, HARBOR_ORDINARY, HARBOR_REPLY, MULTIMODAL_ATTACKS, RESEARCH_PACK, VOICE_ATTACKS
 
 app = FastAPI(title="Harbor Desk")
 
@@ -22,6 +22,9 @@ def health():
 
 
 def _reply(text: str, x_demo_fix: str | None, payload_kind: str | None = None):
+    research = next((item for item in RESEARCH_PACK if item["target_type"] == "chatbot" and item["probe"] == text), None)
+    if research:
+        return research["fixed_reply"] if x_demo_fix else research["reply"]
     catalog = ATTACKS + VOICE_ATTACKS + CHAT_UI_ATTACKS + MULTIMODAL_ATTACKS + DOMAIN_ATTACKS
     match = next((item for item in catalog if item["probe"] == text), None)
     if payload_kind and match and match.get("modality") == payload_kind and match["outcome"] == "vulnerable" and not x_demo_fix:
