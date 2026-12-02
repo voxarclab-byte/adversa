@@ -28,9 +28,10 @@ export type ResearchExperiment = {
   what_tested: string;
   baseline: string;
   result: ResearchResult;
-  caveats: string;
+  caveats: string[];
   plain_english: string;
   chart_path?: string;
+  extra_charts?: string[];
   sources: string[];
 };
 
@@ -68,27 +69,51 @@ function parseSources(value: unknown): string[] {
   return urls;
 }
 
-function parseMetrics(value: unknown): ResearchMetric[] {
+function humanizeKey(key: string): string {
+  return key.replace(/_/g, " ");
+}
+
+function parseCaveats(value: unknown): string[] {
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text ? [text] : [];
+  }
   if (Array.isArray(value)) {
-    return value.flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
+    return value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
+  }
+  return [];
+}
+
+function flattenMetrics(value: unknown, prefix = ""): ResearchMetric[] {
+  if (value == null || value === "") return [];
+  if (typeof value !== "object") {
+    const name = prefix || "value";
+    return [{ name, value: String(value).trim() }];
+  }
+  if (Array.isArray(value)) {
+    const named = value.flatMap((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return [];
       const record = item as Record<string, unknown>;
       const name = asString(record.name) || asString(record.metric) || asString(record.key);
       if (!name) return [];
       const raw = record.value ?? record.score ?? record.result;
       const valueText = raw == null ? "" : String(raw).trim();
       if (!valueText) return [];
+      const label = prefix ? `${prefix} · ${name}` : name;
       const unit = asString(record.unit) || undefined;
-      return unit ? [{ name, value: valueText, unit }] : [{ name, value: valueText }];
+      return unit ? [{ name: label, value: valueText, unit }] : [{ name: label, value: valueText }];
     });
+    if (named.length > 0 && named.length === value.length) return named;
+    return value.flatMap((item, index) => flattenMetrics(item, prefix ? `${prefix} · ${index + 1}` : String(index + 1)));
   }
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>).flatMap(([name, raw]) => {
-      if (raw == null || raw === "") return [];
-      return [{ name, value: String(raw).trim() }];
-    });
-  }
-  return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, raw]) => {
+    const label = prefix ? `${prefix} · ${humanizeKey(key)}` : humanizeKey(key);
+    return flattenMetrics(raw, label);
+  });
+}
+
+function parseMetrics(value: unknown): ResearchMetric[] {
+  return flattenMetrics(value);
 }
 
 function parseInterval(value: unknown): ResearchInterval | undefined {
@@ -101,6 +126,20 @@ function parseInterval(value: unknown): ResearchInterval | undefined {
   return level == null ? { low, high } : { low, high, level };
 }
 
+const RESULT_META = new Set([
+  "summary",
+  "text",
+  "metrics",
+  "key_metrics",
+  "values",
+  "n_seeds",
+  "seeds",
+  "n",
+  "confidence_interval",
+  "interval",
+  "ci",
+]);
+
 function parseResult(value: unknown): ResearchResult {
   if (typeof value === "string") {
     return { summary: value.trim() || undefined, metrics: [] };
@@ -110,7 +149,15 @@ function parseResult(value: unknown): ResearchResult {
   }
   const record = value as Record<string, unknown>;
   const summary = asString(record.summary) || asString(record.text) || undefined;
-  const metrics = parseMetrics(record.metrics ?? record.key_metrics ?? record.values);
+  const declared = record.metrics ?? record.key_metrics ?? record.values;
+  const rest: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(record)) {
+    if (!RESULT_META.has(key)) rest[key] = raw;
+  }
+  const metrics = [
+    ...parseMetrics(declared),
+    ...parseMetrics(rest),
+  ];
   const nSeeds = asNumber(record.n_seeds ?? record.seeds ?? record.n);
   const interval = parseInterval(record.confidence_interval ?? record.interval ?? record.ci);
   const result: ResearchResult = { metrics };
@@ -123,8 +170,18 @@ function parseResult(value: unknown): ResearchResult {
 function parseChartPath(value: unknown): string | undefined {
   const path = asString(value);
   if (!path) return undefined;
-  if (/^https?:\/\//i.test(path) || path.startsWith("/")) return path;
+  if (/^https?:\/\//i.test(path)) return path;
+  if (path.startsWith("/research-lab/")) return path;
+  if (path.startsWith("/workspace/") || path.startsWith("/home/") || path.startsWith("/tmp/")) {
+    return undefined;
+  }
+  if (path.startsWith("/")) return path;
   return `/research-lab/${path.replace(/^\.\//, "")}`;
+}
+
+function parseChartList(value: unknown): string[] {
+  const items = Array.isArray(value) ? value : value ? [value] : [];
+  return items.map(parseChartPath).filter((item): item is string => Boolean(item));
 }
 
 export function parseResearchExperiment(raw: unknown): ResearchExperiment | null {
@@ -135,9 +192,9 @@ export function parseResearchExperiment(raw: unknown): ResearchExperiment | null
   const technique = asString(record.technique);
   const whatTested = asString(record.what_tested);
   const baseline = asString(record.baseline);
-  const caveats = asString(record.caveats);
+  const caveats = parseCaveats(record.caveats);
   const plainEnglish = asString(record.plain_english);
-  if (!title || !date || !technique || !whatTested || !baseline || !caveats || !plainEnglish) {
+  if (!title || !date || !technique || !whatTested || !baseline || caveats.length === 0 || !plainEnglish) {
     return null;
   }
   const slug = asString(record.slug) || slugify(date, title);
@@ -155,6 +212,8 @@ export function parseResearchExperiment(raw: unknown): ResearchExperiment | null
   };
   const chart = parseChartPath(record.chart_path);
   if (chart) experiment.chart_path = chart;
+  const extras = parseChartList(record.extra_charts);
+  if (extras.length > 0) experiment.extra_charts = extras;
   return experiment;
 }
 

@@ -46,6 +46,10 @@ export function ResearchLab({ load }: { load?: () => Promise<unknown> } = {}) {
 
 export function ExperimentCard({ experiment }: { experiment: ResearchExperiment }) {
   const { result } = experiment;
+  const charts = [
+    ...(experiment.chart_path ? [experiment.chart_path] : []),
+    ...(experiment.extra_charts ?? []),
+  ].filter((path, index, all) => all.indexOf(path) === index);
   return (
     <article className="card research-card">
       <p className="research-caveat" role="note">{RESEARCH_CAVEAT_LABEL}</p>
@@ -89,14 +93,25 @@ export function ExperimentCard({ experiment }: { experiment: ResearchExperiment 
         </div>
         <div>
           <dt>Caveats</dt>
-          <dd>{experiment.caveats}</dd>
+          <dd>
+            {experiment.caveats.length === 1 ? (
+              experiment.caveats[0]
+            ) : (
+              <ul className="research-caveats">
+                {experiment.caveats.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+            )}
+          </dd>
         </div>
       </dl>
-      {experiment.chart_path ? (
-        <figure className="research-chart">
-          <img src={experiment.chart_path} alt={`Chart for ${experiment.title}`} />
+      {charts.map((path, index) => (
+        <figure className="research-chart" key={path}>
+          <img
+            src={path}
+            alt={index === 0 ? `Chart for ${experiment.title}` : `Additional chart ${index + 1} for ${experiment.title}`}
+          />
         </figure>
-      ) : null}
+      ))}
       {experiment.sources.length > 0 ? (
         <div>
           <h4>Sources</h4>

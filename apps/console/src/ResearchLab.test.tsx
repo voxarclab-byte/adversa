@@ -28,7 +28,7 @@ const fixture: ResearchExperiment = {
     n_seeds: 3,
     confidence_interval: { low: 0.5, high: 0.74, level: 0.95 },
   },
-  caveats: "This card is a test fixture, not a published experiment.",
+  caveats: ["This card is a test fixture, not a published experiment."],
   plain_english: "This card exists only to test the Research lab page.",
   chart_path: "/research-lab/charts/fixture-trial.png",
   sources: ["https://example.com/fixture-paper"],
@@ -38,11 +38,62 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("the shipped catalog has no invented experiment results", () => {
+test("the shipped catalog renders both proof-of-concept cards with the required label, caveats, charts, and sources", () => {
   const catalogPath = resolve(dirname(fileURLToPath(import.meta.url)), "../public/research-lab/experiments.json");
-  const shipped = JSON.parse(readFileSync(catalogPath, "utf8")) as { experiments: unknown[] };
-  expect(shipped.experiments).toEqual([]);
-  expect(parseResearchCatalog(shipped).experiments).toEqual([]);
+  const raw = readFileSync(catalogPath, "utf8");
+  expect(raw.toLowerCase()).not.toMatch(/voxarc|polarify|artifacts_dir|\/workspace\//);
+  const shipped = JSON.parse(raw) as { experiments: unknown[] };
+  const catalog = parseResearchCatalog(shipped);
+  expect(catalog.experiments.map((item) => item.slug).sort()).toEqual([
+    "2026-12-01-reward-budgeting",
+    "2026-12-01-specialist-mopd",
+  ]);
+  for (const experiment of catalog.experiments) {
+    const view = render(<ExperimentCard experiment={experiment} />);
+    expect(view.getAllByText(RESEARCH_CAVEAT_LABEL).length).toBeGreaterThan(0);
+    expect(experiment.caveats.length).toBeGreaterThan(0);
+    for (const caveat of experiment.caveats) {
+      expect(view.getByText(caveat)).toBeTruthy();
+    }
+    expect(experiment.sources.length).toBeGreaterThan(0);
+    for (const url of experiment.sources) {
+      expect(view.getByRole("link", { name: url })).toBeTruthy();
+    }
+    const images = view.getAllByRole("img");
+    expect(images.length).toBeGreaterThan(0);
+    for (const image of images) {
+      expect(image.getAttribute("src")?.startsWith("/research-lab/charts/")).toBe(true);
+    }
+    expect(experiment.result.metrics.length).toBeGreaterThan(0);
+    view.unmount();
+  }
+});
+
+test("the catalog parser keeps caveat lists and nested result values unchanged", () => {
+  const catalog = parseResearchCatalog({
+    title: "Nested result card",
+    date: "2026-12-01",
+    technique: "Nested technique",
+    what_tested: "A documented trial.",
+    baseline: "The baseline.",
+    result: {
+      n_seeds: 5,
+      taskA_greedy_acc_pct: {
+        reward_budgeting: "33.4 ± 1.4 sd",
+        grpo: "32.1 ± 1.4 sd",
+      },
+    },
+    caveats: ["First limit.", "Second limit."],
+    plain_english: "A short takeaway.",
+    sources: ["https://example.com/nested"],
+  });
+  expect(catalog.experiments).toHaveLength(1);
+  expect(catalog.experiments[0].caveats).toEqual(["First limit.", "Second limit."]);
+  expect(catalog.experiments[0].result.n_seeds).toBe(5);
+  expect(catalog.experiments[0].result.metrics).toEqual([
+    { name: "taskA greedy acc pct · reward budgeting", value: "33.4 ± 1.4 sd" },
+    { name: "taskA greedy acc pct · grpo", value: "32.1 ± 1.4 sd" },
+  ]);
 });
 
 test("Research lab shows a finished empty state", async () => {

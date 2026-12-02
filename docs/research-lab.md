@@ -22,12 +22,13 @@ Drop a file at `/workspace/research-lab/batches/<YYYY-MM-DD>-<slug>.json`. A fil
 | `what_tested` | What the trial ran |
 | `baseline` | What it was compared with |
 | `result` | Object or short text. Object fields: `metrics` (array of `{name, value, unit?}` or a name/value map), `n_seeds`, `confidence_interval` (`low`, `high`, optional `level`), optional `summary` |
-| `caveats` | Limits of the trial |
+| `caveats` | Limits of the trial (string or array of strings) |
 | `plain_english` | Short takeaway |
-| `chart_path` | Optional PNG path, next to the batch file or already under `/research-lab/` |
+| `chart_path` | Optional PNG path, next to the batch file, a local file, or already under `/research-lab/` |
+| `extra_charts` | Optional extra PNG paths, copied the same way |
 | `sources` | Array of `https://` URLs, or objects with a `url` |
 
-Optional `slug` defaults to the file name.
+Optional `slug` defaults to the file name. Internal fields such as `artifacts_dir` are dropped and are not published.
 
 ## How to add a batch
 

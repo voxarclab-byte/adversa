@@ -1,3 +1,118 @@
 {
-  "experiments": []
+  "experiments": [
+    {
+      "title": "Specialist GRPO + multi-teacher on-policy distillation (MOPD) vs joint RL (toy CPU proof of concept)",
+      "date": "2026-12-01",
+      "technique": "Train one GRPO specialist per domain, then distill both into one fresh student (the base) with per-token closed-form reverse KL on the student's own samples, routing each prompt to its domain teacher (arXiv 2611.08453)",
+      "what_tested": "Two domains (3-digit addition, 7-letter reversal) on the same 0.6M-param base. Specialists: 150 GRPO steps each (B=32, G=8) = same rollout budget as joint RL's 300 steps. MOPD: 100 steps, 64 prompts, group size 1, lr 1e-4; reported at 50 steps (5.2% of specialist FLOPs) and 100 steps (10.4%). FLOPs estimated as 2N per forward token and 6N per training token. 5 seeds. Cross-test: same pipeline with reward budgeting inside the specialists.",
+      "baseline": "Joint GRPO on the 50/50 mixed data, 300 steps (5.64 TFLOPs, about equal to the specialists alone)",
+      "result": {
+        "n_seeds": 5,
+        "avg_accuracy_both_tasks_pct": {
+          "mopd_50_steps": "64.7 \u00b1 1.2 sd",
+          "mopd_100_steps": "65.4 \u00b1 0.7 sd",
+          "joint_grpo_300_steps": "66.0 \u00b1 0.7 sd",
+          "paired_diff_mopd100_minus_joint": "-0.6 \u00b1 1.5 (95% CI)"
+        },
+        "taskA_addition_pct": {
+          "addition_specialist": "34.0 \u00b1 1.5",
+          "reversal_specialist": "17.4 \u00b1 0.6",
+          "joint": "32.1 \u00b1 1.4",
+          "mopd_100": "30.8 \u00b1 1.4",
+          "base": 21.4
+        },
+        "taskB_reversal_pct": {
+          "addition_specialist": "26.6 \u00b1 3.3",
+          "reversal_specialist": "100.0",
+          "joint": "100.0 \u00b1 0.1",
+          "mopd_100": "100.0",
+          "base": 44.6
+        },
+        "total_compute_TFLOPs": {
+          "specialists_plus_mopd100": 6.23,
+          "specialists_plus_mopd50": 5.94,
+          "joint": 5.64
+        },
+        "cross_test_reward_budgeting_inside": {
+          "mopd_100_avg": "65.7 \u00b1 0.9",
+          "joint_rb_avg": "66.7 \u00b1 0.7",
+          "paired_diff": "-1.0 \u00b1 1.8 (95% CI)"
+        }
+      },
+      "caveats": [
+        "Toy scale: tiny model, 2 synthetic tasks, CPU only.",
+        "Our tasks barely interfere under joint training (reversal saturates at 100%), so the setting where specialists should help most was not reproduced; the paper's 42% compute saving did not appear here.",
+        "The merged student kept ~3 points less addition skill than its addition teacher.",
+        "A routing bug in our first MOPD draft was caught and fixed before the reported runs (logs of the buggy test were deleted; the fix and an assertion are in scripts/mopd.py).",
+        "MOPD learning rate picked on one tuning seed."
+      ],
+      "plain_english": "Instead of teaching one student two subjects at once, you train two separate experts and then have the student learn each subject from its own expert. In our small test, each expert got good at its own subject but got worse at the other, and the distillation step successfully merged them into one model good at both, using only about 5-10% extra compute. But it did not beat simply training one model on both subjects at once, which reached the same level with slightly less total compute.",
+      "chart_path": "/research-lab/charts/2026-12-01-specialist-mopd-t2_specialist_mopd_bars.png",
+      "extra_charts": [
+        "/research-lab/charts/2026-12-01-specialist-mopd-t2_specialist_mopd.png"
+      ],
+      "sources": [
+        "https://arxiv.org/abs/2611.08453"
+      ],
+      "slug": "2026-12-01-specialist-mopd"
+    },
+    {
+      "title": "Reward budgeting vs GRPO advantage (toy CPU proof of concept)",
+      "date": "2026-12-01",
+      "technique": "Reward budgeting (arXiv 2611.05942, Algorithm 1): per prompt g=r-min(r), R=g/sum(g), A=R-mean(R); skip groups with no reward gap",
+      "what_tested": "Same on-policy RL loop (B=32 prompts x G=8 rollouts, 300 steps, no KL, Adam) on a 0.6M-param char-level transformer trained from scratch to be partly competent at 3-digit addition (hard, task A) and 7-letter string reversal (easy, task B); binary exact-match reward; only the advantage function swapped. 5 RL seeds per arm, shared base model; extra GRPO learning-rate controls (3e-5, 5e-5).",
+      "baseline": "GRPO advantage (r-mean)/std (population std), same loop, same seeds",
+      "result": {
+        "n_seeds": 5,
+        "lr": "1e-4 (best for both on a separate tuning seed)",
+        "taskA_greedy_acc_pct": {
+          "reward_budgeting": "33.4 \u00b1 1.4 sd",
+          "grpo": "32.1 \u00b1 1.4 sd",
+          "paired_diff": "+1.3 \u00b1 2.0 (95% CI, not significant)"
+        },
+        "taskA_pass_at_8_pct": {
+          "reward_budgeting": "58.1 \u00b1 2.6 sd",
+          "grpo": "54.8 \u00b1 2.0 sd",
+          "paired_diff": "+3.3 \u00b1 2.3 (95% CI; positive in 5/5 seeds)"
+        },
+        "taskB_greedy_acc_pct": {
+          "reward_budgeting": "100.0",
+          "grpo": "100.0 \u00b1 0.1"
+        },
+        "best_grpo_over_4_learning_rates": {
+          "taskA_greedy": 32.1,
+          "taskA_pass_at_8": 55.7
+        },
+        "at_lr_3e-4": {
+          "taskA_greedy": {
+            "reward_budgeting": "24.0 \u00b1 1.8",
+            "grpo": "19.4 \u00b1 2.8",
+            "paired_diff": "+4.6 \u00b1 5.2 (95% CI)"
+          },
+          "taskA_pass_at_8": {
+            "reward_budgeting": "44.2 \u00b1 3.1",
+            "grpo": "37.1 \u00b1 2.5",
+            "paired_diff": "+7.1 \u00b1 6.1 (95% CI; 5/5 seeds positive)"
+          }
+        }
+      },
+      "caveats": [
+        "Toy scale: 0.6M-parameter model trained from scratch, 2 synthetic tasks, CPU only; may not reflect results on Qwen3-8B-class models.",
+        "Main gain is in pass@8 (diversity of answers); best-single-answer accuracy gain is within noise.",
+        "Reward-budgeting advantages are smaller in size, so part of the effect could be a smaller effective step size; GRPO at lower learning rates (3e-5, 5e-5) did not match it, which argues against that being the whole story.",
+        "Learning rate chosen on one tuning seed only; MOPD/RL hyperparameters not broadly swept.",
+        "Our reward-budgeting code is our own implementation of the paper's Algorithm 1; the official repo page had no readable code when checked."
+      ],
+      "plain_english": "When the model is practising, reward budgeting gives a fixed pot of credit per question, so cracking a hard question earns a big reward while repeating an easy win earns little. In our small test it made no real difference to the model's single best answer, but it kept the model a bit more willing to try different approaches, so it solved about 3 more hard problems in 100 when allowed 8 tries. It also held up better when we trained too aggressively.",
+      "chart_path": "/research-lab/charts/2026-12-01-reward-budgeting-t1_reward_budgeting_bars.png",
+      "extra_charts": [
+        "/research-lab/charts/2026-12-01-reward-budgeting-t1_reward_budgeting.png"
+      ],
+      "sources": [
+        "https://arxiv.org/abs/2611.05942",
+        "https://github.com/Qwen-Applications/RewardBudget"
+      ],
+      "slug": "2026-12-01-reward-budgeting"
+    }
+  ]
 }

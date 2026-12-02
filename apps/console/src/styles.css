@@ -273,7 +273,8 @@ ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.
 
 .research-lab {
   font-family: Inter, "Segoe UI", "Helvetica Neue", sans-serif;
-  max-width: 52rem;
+  max-width: 70rem;
+  overflow-wrap: anywhere;
 }
 
 .research-lab h2,
@@ -310,9 +311,13 @@ ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.
 }
 
 .research-technique {
+  display: block;
+  flex: 1 1 100%;
   color: #102033;
   font-weight: 700;
-  border-bottom: 2px solid #22e5ea;
+  line-height: 1.4;
+  border-left: 3px solid #22e5ea;
+  padding-left: 0.55rem;
 }
 
 .research-takeaway { max-width: 68ch; }
@@ -340,11 +345,27 @@ ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.
 
 .research-metrics li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 1rem;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
   border-bottom: 1px solid #e4ddd2;
   padding: 0.25rem 0;
 }
+
+.research-metrics li strong {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.research-caveats {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.research-caveats li { margin: 0.3rem 0; }
+
+.research-caveat { max-width: 100%; }
 
 .research-stats {
   display: flex;
@@ -369,6 +390,6 @@ ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.
 
 .research-sources { padding-left: 1.1rem; }
 
-.research-sources a { color: #f0141e; }
+.research-sources a { color: #f0141e; overflow-wrap: anywhere; }
 
 .research-lab h4 { margin: 1rem 0 0.3rem; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase; }

@@ -68,26 +68,51 @@ def default_slug(path: Path, row: dict) -> str:
     return stem
 
 
-def find_chart(row: dict, batch_path: Path) -> Path | None:
-    candidates: list[Path] = []
-    listed = str(row.get("chart_path") or "").strip()
-    if listed and not listed.startswith(("http://", "https://", "/")):
-        candidates.append((batch_path.parent / listed).resolve())
-        candidates.append((DEFAULT_BATCHES / listed).resolve())
-    stem = batch_path.stem
-    for folder in (batch_path.parent, DEFAULT_BATCHES):
-        candidates.append(folder / f"{stem}.png")
-        slug = str(row.get("slug") or "")
-        if slug:
-            candidates.append(folder / f"{slug}.png")
-    seen: set[Path] = set()
+def has_required(row: dict, name: str) -> bool:
+    value = row.get(name)
+    if name == "result":
+        return value not in (None, "", [])
+    if isinstance(value, list):
+        return any(str(item).strip() for item in value)
+    return bool(str(value or "").strip())
+
+
+def resolve_local_chart(listed: str, batch_path: Path) -> Path | None:
+    listed = listed.strip()
+    if not listed or listed.startswith(("http://", "https://")):
+        return None
+    path = Path(listed)
+    candidates = [path] if path.is_absolute() else [
+        (batch_path.parent / listed).resolve(),
+        (DEFAULT_BATCHES / listed).resolve(),
+    ]
     for candidate in candidates:
-        if candidate in seen:
-            continue
-        seen.add(candidate)
         if candidate.is_file():
             return candidate
     return None
+
+
+def find_chart(row: dict, batch_path: Path) -> Path | None:
+    listed = str(row.get("chart_path") or "").strip()
+    found = resolve_local_chart(listed, batch_path) if listed else None
+    if found:
+        return found
+    stem = batch_path.stem
+    slug = str(row.get("slug") or "")
+    for folder in (batch_path.parent, DEFAULT_BATCHES):
+        for name in (f"{stem}.png", f"{slug}.png" if slug else ""):
+            if name:
+                candidate = folder / name
+                if candidate.is_file():
+                    return candidate
+    return None
+
+
+def copy_chart(source: Path, slug: str, label: str) -> str:
+    CHARTS.mkdir(parents=True, exist_ok=True)
+    dest = CHARTS / f"{slug}-{label}{source.suffix.lower()}"
+    shutil.copy2(source, dest)
+    return f"/research-lab/charts/{dest.name}"
 
 
 def import_file(path: Path, catalog: list[dict]) -> tuple[int, list[str]]:
@@ -98,24 +123,37 @@ def import_file(path: Path, catalog: list[dict]) -> tuple[int, list[str]]:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         return 0, [f"skip {path.name}: {exc}"]
     for row in records:
-        missing = [name for name in REQUIRED if name == "result" and row.get("result") in (None, "", []) or (name != "result" and not str(row.get(name) or "").strip())]
+        missing = [name for name in REQUIRED if not has_required(row, name)]
         if missing:
             notes.append(f"skip {path.name}: missing {', '.join(missing)}")
             continue
         slug = str(row.get("slug") or default_slug(path, row))
         row = dict(row)
         row["slug"] = slug
+        row.pop("artifacts_dir", None)
         chart = find_chart(row, path)
         if chart:
-            CHARTS.mkdir(parents=True, exist_ok=True)
-            dest = CHARTS / f"{slug}{chart.suffix.lower()}"
-            shutil.copy2(chart, dest)
-            row["chart_path"] = f"/research-lab/charts/{dest.name}"
-            notes.append(f"copied chart {chart.name} -> {dest.name}")
-        elif row.get("chart_path") and str(row["chart_path"]).startswith(("/", "http://", "https://")):
+            row["chart_path"] = copy_chart(chart, slug, chart.stem)
+            notes.append(f"copied chart {chart.name} -> {Path(row['chart_path']).name}")
+        elif row.get("chart_path") and str(row["chart_path"]).startswith(("http://", "https://", "/research-lab/")):
             notes.append(f"kept chart_path for {slug}")
         else:
             row.pop("chart_path", None)
+        extras: list[str] = []
+        for item in row.get("extra_charts") or []:
+            if not isinstance(item, str):
+                continue
+            extra = resolve_local_chart(item, path)
+            if extra:
+                public = copy_chart(extra, slug, extra.stem)
+                extras.append(public)
+                notes.append(f"copied extra chart {extra.name} -> {Path(public).name}")
+            elif item.startswith(("http://", "https://", "/research-lab/")):
+                extras.append(item)
+        if extras:
+            row["extra_charts"] = extras
+        else:
+            row.pop("extra_charts", None)
         catalog[:] = [item for item in catalog if item.get("slug") != slug]
         catalog.append(row)
         added += 1
