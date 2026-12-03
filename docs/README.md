@@ -29,4 +29,4 @@ docker compose ps
 
 That starts Postgres (`localhost:55432`), Redis (`localhost:56379`), MinIO (`localhost:59000`, console `localhost:59001`), and a dev vault (`localhost:58200`). Application images are on the `apps` profile and do not exist yet.
 
-Phase 1 is implemented. How to run it is in [demo-phase-1.md](demo-phase-1.md). Phases 2 through 6 are not started.
+Phases 1 through 6 have code and tests in `apps/api/tests`. The Incomplete section of the root README lists what is still a fixture. How to run the demo is in [demo-phase-1.md](demo-phase-1.md). Hosting is in [hosting.md](hosting.md).

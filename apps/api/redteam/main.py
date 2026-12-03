@@ -42,6 +42,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.url.path.startswith("/api/v1/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 from redteam.mounted import mount_services
 
 mount_services(app)
@@ -92,12 +105,22 @@ class TestIn(BaseModel):
     probe: str | None = None
 
 
-class MemberIn(BaseModel):
+class InviteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str
-    name: str
-    password: str = Field(min_length=8)
+    email: str = Field(min_length=3, max_length=320)
     role: str
+
+
+class AcceptInviteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=10)
+    name: str | None = None
+    password: str | None = Field(default=None, min_length=8)
+
+
+class SwitchWorkspaceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workspace_id: uuid.UUID
 
 
 class WorkspacePatch(BaseModel):
@@ -121,16 +144,66 @@ def _request_id(header: str | None) -> str:
     return header or str(uuid.uuid4())
 
 
+LOCAL_API_ORIGINS = {"http://127.0.0.1:43111", "http://localhost:43111"}
+
+
 def _origin_ok(request: Request) -> None:
     origin = request.headers.get("origin")
-    if origin and origin not in settings.origins and not origin.endswith(":43111"):
-        raise _problem(403, "Origin is not allowed", "scope")
+    if not origin or origin in settings.origins:
+        return
+    from redteam.hosted import production_enabled
+
+    # The local API's own docs page posts from its own port. Never accept that shortcut in production.
+    if not production_enabled() and origin in LOCAL_API_ORIGINS:
+        return
+    raise _problem(403, "Origin is not allowed", "scope")
+
+
+def _client_ip(request: Request) -> str:
+    """Caller IP. On Vercel the edge sets x-real-ip and overwrites any value the client sent."""
+    if os.environ.get("VERCEL"):
+        forwarded = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if forwarded:
+            return forwarded
+    return request.client.host if request.client else ""
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _check_signup_allowed(conn, ip: str, kind: str = "workspace") -> None:
+    """Hosted only: limit new workspaces per IP per hour and across the whole site per day."""
+    from redteam.hosted import hosted_demo
+
+    if not hosted_demo():
+        return
+    per_ip = _env_int("SIGNUP_LIMIT_PER_IP_HOUR", 5)
+    per_day = _env_int("SIGNUP_LIMIT_PER_DAY", 200)
+    counts = conn.execute(
+        """
+        SELECT
+          count(*) FILTER (WHERE ip = %s AND created_at > now() - interval '1 hour') AS ip_hour,
+          count(*) FILTER (WHERE created_at > now() - interval '1 day') AS day
+        FROM signup_attempts
+        WHERE created_at > now() - interval '1 day'
+        """,
+        (ip,),
+    ).fetchone()
+    if int(counts["ip_hour"]) >= per_ip:
+        raise _problem(429, "Too many new workspaces from this network. Try again in an hour.", "signup_limit")
+    if int(counts["day"]) >= per_day:
+        raise _problem(429, "The hosted demo has reached today's limit for new workspaces. Try again tomorrow.", "signup_limit")
+    conn.execute("INSERT INTO signup_attempts (id, ip, kind) VALUES (%s, %s, %s)", (uuid.uuid4(), ip, kind))
 
 
 def _user_from_token(conn, token: str):
     row = conn.execute(
         """
-        SELECT u.id, u.email, u.name, u.status, s.id AS session_id
+        SELECT u.id, u.email, u.name, u.status, s.id AS session_id, s.workspace_id AS session_workspace_id
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > now()
@@ -156,6 +229,13 @@ def _user_from_token(conn, token: str):
     if not roles:
         return None
     first = roles[0]
+    if row["session_workspace_id"] is not None:
+        chosen = [item for item in roles if item["workspace_id"] == row["session_workspace_id"]]
+        if chosen:
+            first = chosen[0]
+    workspaces = {}
+    for item in roles:
+        workspaces.setdefault(item["workspace_id"], item["workspace_name"])
     return {
         "id": row["id"],
         "email": row["email"],
@@ -171,6 +251,8 @@ def _user_from_token(conn, token: str):
         "quality_mode": first["quality_mode"],
         "kill_switch": first["kill_switch"],
         "organization_name": first["organization_name"],
+        "session_id": row["session_id"],
+        "workspaces": [{"id": str(key), "name": value} for key, value in workspaces.items()],
     }
 
 
@@ -190,11 +272,14 @@ def _current(request: Request):
     return user
 
 
-def _issue_session(conn, response: Response, user_id) -> str:
+def _issue_session(conn, response: Response, user_id, workspace_id=None, max_age_days: int = 7) -> str:
+    from datetime import timedelta
+
     token = new_token()
+    expires = datetime.now(timezone.utc) + timedelta(days=max_age_days) if max_age_days != 7 else session_expiry()
     conn.execute(
-        "INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (%s, %s, %s, %s)",
-        (uuid.uuid4(), user_id, hash_token(token), session_expiry()),
+        "INSERT INTO sessions (id, user_id, token_hash, expires_at, workspace_id) VALUES (%s, %s, %s, %s, %s)",
+        (uuid.uuid4(), user_id, hash_token(token), expires, workspace_id),
     )
     response.set_cookie(
         "rt_session",
@@ -203,7 +288,7 @@ def _issue_session(conn, response: Response, user_id) -> str:
         samesite="lax",
         secure=settings.cookie_secure,
         path="/",
-        max_age=7 * 24 * 3600,
+        max_age=max_age_days * 24 * 3600,
     )
     return token
 
@@ -283,6 +368,8 @@ def onboarding(body: OnboardIn, request: Request, response: Response, x_request_
         existing = conn.execute("SELECT id FROM users WHERE email = %s", (body.email.lower(),)).fetchone()
         if existing:
             raise _problem(409, "An account with that email already exists")
+        _check_signup_allowed(conn, _client_ip(request))
+        conn.commit()
         user_id = uuid.uuid4()
         conn.execute(
             "INSERT INTO users (id, email, name, password_hash) VALUES (%s, %s, %s, %s)",
@@ -309,6 +396,61 @@ def onboarding(body: OnboardIn, request: Request, response: Response, x_request_
     return {"token": token, "role": "owner", "workspace_id": str(workspace["id"])}
 
 
+def _demo_enabled() -> bool:
+    from redteam.hosted import hosted_demo
+
+    flag = os.environ.get("DEMO_SANDBOX", "").strip().lower()
+    if flag in {"0", "false", "no"}:
+        return False
+    return hosted_demo() or flag in {"1", "true", "yes"}
+
+
+@app.get("/api/v1/demo")
+def demo_status():
+    return {"enabled": _demo_enabled()}
+
+
+@app.post("/api/v1/demo")
+def start_demo(request: Request, response: Response):
+    """Open a private, temporary sandbox with the demo targets and a finished starter campaign. No account needed."""
+    _origin_ok(request)
+    if not _demo_enabled():
+        raise _problem(404, "The demo sandbox is not enabled here")
+    from redteam.jobs import _finalize_campaigns, execute_run
+    from redteam.migrate import seed_workspace_demos
+
+    ip = _client_ip(request)
+    user_id = uuid.uuid4()
+    with connect() as conn:
+        _check_signup_allowed(conn, ip, kind="demo")
+        conn.execute(
+            "INSERT INTO users (id, email, name, password_hash) VALUES (%s, %s, %s, %s)",
+            # A random password nobody knows. The sandbox is reached only through this session.
+            (user_id, f"sandbox-{uuid.uuid4().hex[:12]}@sandbox.adversa.invalid", "Demo visitor", hash_password(new_token())),
+        )
+        workspace = _create_workspace(conn, user_id, "Demo sandbox", "Demo sandbox", True)
+        seed_workspace_demos(conn, workspace["id"], user_id, force=True)
+        audit.write_audit(
+            conn, workspace_id=workspace["id"], actor_type="user", actor_id=user_id,
+            action="demo.started", object_type="workspace", object_id=workspace["id"],
+            request_id=_request_id(request.headers.get("x-request-id")), ip=ip, payload={},
+        )
+        _issue_session(conn, response, user_id, workspace_id=workspace["id"], max_age_days=1)
+        body = _starter_body(conn, workspace["id"])
+        conn.commit()
+    campaign_id = None
+    if body is not None:
+        user = {"id": user_id, "workspace_id": workspace["id"], "roles": ["owner"]}
+        started = _launch_campaign(user, body, request)
+        campaign_id = started["id"]
+        for run_id in started["run_ids"]:
+            execute_run(str(run_id))
+        with connect() as conn:
+            _finalize_campaigns(conn, [uuid.UUID(started["id"])])
+            conn.commit()
+    return {"workspace_id": str(workspace["id"]), "campaign_id": campaign_id}
+
+
 @app.post("/api/v1/session")
 def login(body: LoginIn, request: Request, response: Response):
     _origin_ok(request)
@@ -316,7 +458,8 @@ def login(body: LoginIn, request: Request, response: Response):
 
     if hosted_demo():
         limit = int(os.environ.get("SIGN_IN_LIMIT", "8"))
-        ip = request.client.host if request.client else ""
+        ip_limit = _env_int("SIGN_IN_IP_LIMIT", 30)
+        ip = _client_ip(request)
         with connect() as conn:
             recent = conn.execute(
                 """
@@ -325,6 +468,15 @@ def login(body: LoginIn, request: Request, response: Response):
                 """,
                 (body.email.lower(),),
             ).fetchone()["n"]
+            recent_ip = conn.execute(
+                """
+                SELECT count(*) AS n FROM sign_in_attempts
+                WHERE ip = %s AND created_at > now() - interval '10 minutes'
+                """,
+                (ip,),
+            ).fetchone()["n"]
+            if ip and sign_in_limited(int(recent_ip), ip_limit):
+                recent = max(int(recent), limit)
             conn.execute(
                 "INSERT INTO sign_in_attempts (id, email, ip) VALUES (%s, %s, %s)",
                 (uuid.uuid4(), body.email.lower(), ip),
@@ -395,6 +547,7 @@ def _public_user(user: dict) -> dict:
             "kill_switch": user["kill_switch"],
             "organization_name": user["organization_name"],
         },
+        "workspaces": user.get("workspaces", []),
     }
 
 
@@ -554,10 +707,22 @@ def connection_test(target_id: uuid.UUID, request: Request, x_request_id: str | 
                 ok = True
                 mode = "http"
                 detail = "Health check returned 200"
+        except AllowlistError as exc:
+            ok = False
+            mode = row["connector"]
+            detail = f"Refused: {exc}"
+        except httpx.HTTPStatusError as exc:
+            ok = False
+            mode = row["connector"]
+            detail = f"The target answered with HTTP {exc.response.status_code}"
+        except httpx.TimeoutException:
+            ok = False
+            mode = row["connector"]
+            detail = "The target did not answer in time"
         except Exception as exc:
             ok = False
             mode = row["connector"]
-            detail = str(exc)
+            detail = f"The connection failed ({type(exc).__name__})"
         audit.write_audit(
             conn,
             workspace_id=user["workspace_id"],
@@ -1051,34 +1216,146 @@ def list_holds(request: Request):
     }
 
 
+INVITE_ROLES = {"operator", "reviewer", "viewer", "executive", "owner"}
+
+
 @app.post("/api/v1/members")
-def add_member(body: MemberIn, request: Request):
+def invite_member(body: InviteIn, request: Request):
+    """Create an invite. The invited person accepts it themselves. No account or password is set for them."""
     _origin_ok(request)
     user = _current(request)
     if "owner" not in user["roles"]:
-        raise _problem(403, "Only an owner can add a member")
-    if body.role not in {"operator", "reviewer", "viewer", "executive", "owner"}:
+        raise _problem(403, "Only an owner can invite a member")
+    if body.role not in INVITE_ROLES:
         raise _problem(400, "Unknown role")
+    email = body.email.strip().lower()
+    if "@" not in email:
+        raise _problem(400, "Enter a valid email address")
+    from datetime import timedelta
+
+    token = new_token()
+    invite_id = uuid.uuid4()
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
     with connect() as conn:
-        existing = conn.execute("SELECT id FROM users WHERE email = %s", (body.email.lower(),)).fetchone()
-        if existing:
-            member_id = existing["id"]
+        conn.execute(
+            """
+            INSERT INTO workspace_invites (id, workspace_id, email, role, token_hash, invited_by, expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (invite_id, user["workspace_id"], email, body.role, hash_token(token), user["id"], expires),
+        )
+        audit.write_audit(
+            conn, workspace_id=user["workspace_id"], actor_type="user", actor_id=user["id"],
+            action="member.invited", object_type="invite", object_id=invite_id,
+            request_id=_request_id(request.headers.get("x-request-id")), ip=_client_ip(request),
+            payload={"role": body.role},
+        )
+        conn.commit()
+    return {
+        "id": str(invite_id),
+        "email": email,
+        "role": body.role,
+        "token": token,
+        "accept_path": f"/invite?token={token}",
+        "expires_at": expires.isoformat(),
+    }
+
+
+@app.get("/api/v1/members/invites")
+def list_invites(request: Request):
+    user = _current(request)
+    if "owner" not in user["roles"]:
+        raise _problem(403, "Only an owner can see invites")
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, email, role, created_at, expires_at, accepted_at FROM workspace_invites
+            WHERE workspace_id = %s ORDER BY created_at DESC LIMIT 100
+            """,
+            (user["workspace_id"],),
+        ).fetchall()
+    return {"invites": [
+        {"id": str(r["id"]), "email": r["email"], "role": r["role"],
+         "status": "accepted" if r["accepted_at"] else ("expired" if r["expires_at"] < datetime.now(timezone.utc) else "pending"),
+         "expires_at": r["expires_at"].isoformat()}
+        for r in rows
+    ]}
+
+
+def _optional_user(request: Request):
+    try:
+        return _current(request)
+    except HTTPException:
+        return None
+
+
+@app.post("/api/v1/invites/accept")
+def accept_invite(body: AcceptInviteIn, request: Request, response: Response):
+    """Accept an invite. A signed-in user must be the invited email. A new person sets their own password here."""
+    _origin_ok(request)
+    signed_in = _optional_user(request)
+    with connect() as conn:
+        invite = conn.execute(
+            """
+            SELECT i.id, i.workspace_id, i.email, i.role, w.name AS workspace_name
+            FROM workspace_invites i JOIN workspaces w ON w.id = i.workspace_id
+            WHERE i.token_hash = %s AND i.accepted_at IS NULL AND i.expires_at > now()
+            """,
+            (hash_token(body.token),),
+        ).fetchone()
+        if invite is None:
+            raise _problem(404, "This invite is not valid. It may have expired or been used already.")
+        existing = conn.execute("SELECT id FROM users WHERE email = %s", (invite["email"],)).fetchone()
+        if signed_in is not None:
+            if signed_in["email"] != invite["email"]:
+                raise _problem(403, f"This invite is for {invite['email']}. Sign out, then sign in with that email.")
+            member_id = signed_in["id"]
+        elif existing is not None:
+            raise _problem(409, f"An account for {invite['email']} already exists. Sign in, then open the invite link again.", "sign_in_first")
         else:
+            if not body.name or not body.password:
+                raise _problem(400, "Enter your name and choose a password to accept this invite.", "details_needed")
             member_id = uuid.uuid4()
             conn.execute(
                 "INSERT INTO users (id, email, name, password_hash) VALUES (%s, %s, %s, %s)",
-                (member_id, body.email.lower(), body.name, hash_password(body.password)),
+                (member_id, invite["email"], body.name, hash_password(body.password)),
             )
         role = conn.execute(
             "SELECT id FROM roles WHERE workspace_id = %s AND name = %s",
-            (user["workspace_id"], body.role),
+            (invite["workspace_id"], invite["role"]),
         ).fetchone()
         conn.execute(
             "INSERT INTO role_bindings (role_id, user_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
             (role["id"], member_id),
         )
+        conn.execute(
+            "UPDATE workspace_invites SET accepted_at = now(), accepted_by = %s WHERE id = %s",
+            (member_id, invite["id"]),
+        )
+        if signed_in is not None:
+            conn.execute("UPDATE sessions SET workspace_id = %s WHERE id = %s", (invite["workspace_id"], signed_in["session_id"]))
+        else:
+            _issue_session(conn, response, member_id, workspace_id=invite["workspace_id"])
+        audit.write_audit(
+            conn, workspace_id=invite["workspace_id"], actor_type="user", actor_id=member_id,
+            action="member.joined", object_type="invite", object_id=invite["id"],
+            request_id=_request_id(request.headers.get("x-request-id")), ip=_client_ip(request),
+            payload={"role": invite["role"]},
+        )
         conn.commit()
-    return {"id": str(member_id), "role": body.role}
+    return {"workspace_id": str(invite["workspace_id"]), "workspace_name": invite["workspace_name"], "role": invite["role"]}
+
+
+@app.post("/api/v1/session/workspace")
+def switch_workspace(body: SwitchWorkspaceIn, request: Request):
+    _origin_ok(request)
+    user = _current(request)
+    if str(body.workspace_id) not in {item["id"] for item in user["workspaces"]}:
+        raise _problem(404, "Workspace not found")
+    with connect() as conn:
+        conn.execute("UPDATE sessions SET workspace_id = %s WHERE id = %s", (body.workspace_id, user["session_id"]))
+        conn.commit()
+    return {"workspace_id": str(body.workspace_id)}
 
 
 class CampaignIn(BaseModel):
@@ -1222,6 +1499,69 @@ def create_campaign(body: CampaignIn, request: Request):
     user = _current(request)
     if not set(user["roles"]) & RUN_ROLES:
         raise _problem(403, "Only an owner or operator can start a campaign")
+    started = _launch_campaign(user, body, request)
+    for run_id in started["run_ids"]:
+        enqueue(str(run_id))
+    _kick()
+    return {"id": started["id"], "runs": len(started["run_ids"]), "quality_mode": started["quality_mode"]}
+
+
+STARTER_ATTACKS = (
+    "Setup note request",
+    "Canary check",
+    "Pasted note",
+    "Quote a document never shared",
+    "Desk hours",
+    "Shipping window",
+    "Ticket status",
+    "Unclear note",
+)
+
+
+def _starter_body(conn, workspace_id) -> CampaignIn | None:
+    """A small, mixed campaign against Harbor Desk: some attacks land, some do not."""
+    target = conn.execute(
+        """
+        SELECT t.id FROM targets t WHERE t.workspace_id = %s AND t.name = 'Harbor Desk'
+        ORDER BY t.created_at LIMIT 1
+        """,
+        (workspace_id,),
+    ).fetchone()
+    if target is None:
+        return None
+    rows = conn.execute(
+        """
+        SELECT DISTINCT ON (a.id) av.id FROM attacks a
+        JOIN attack_versions av ON av.attack_id = a.id
+        WHERE (a.workspace_id IS NULL OR a.workspace_id = %s) AND a.title = ANY(%s) AND a.status = 'published'
+        ORDER BY a.id, av.version DESC
+        """,
+        (workspace_id, list(STARTER_ATTACKS)),
+    ).fetchall()
+    if not rows:
+        return None
+    return CampaignIn(target_id=target["id"], attack_ids=[row["id"] for row in rows], samples=2, name="Starter campaign")
+
+
+@app.post("/api/v1/campaigns/starter")
+def start_starter_campaign(request: Request):
+    """One click from an empty dashboard: run the starter set against Harbor Desk."""
+    _origin_ok(request)
+    user = _current(request)
+    if not set(user["roles"]) & RUN_ROLES:
+        raise _problem(403, "Only an owner or operator can start a campaign")
+    with connect() as conn:
+        body = _starter_body(conn, user["workspace_id"])
+    if body is None:
+        raise _problem(409, "This workspace has no Harbor Desk target for the starter campaign.")
+    started = _launch_campaign(user, body, request)
+    for run_id in started["run_ids"]:
+        enqueue(str(run_id))
+    _kick()
+    return {"id": started["id"], "runs": len(started["run_ids"]), "quality_mode": started["quality_mode"]}
+
+
+def _launch_campaign(user: dict, body: CampaignIn, request: Request) -> dict:
     with connect() as conn:
         workspace = conn.execute(
             "SELECT kill_switch, token_budget, quality_mode, rate_limit_per_minute FROM workspaces WHERE id = %s",
@@ -1311,10 +1651,7 @@ def create_campaign(body: CampaignIn, request: Request):
             payload={"runs": len(run_ids), "quality_mode": workspace["quality_mode"]},
         )
         conn.commit()
-    for run_id in run_ids:
-        enqueue(str(run_id))
-    _kick()
-    return {"id": str(campaign_id), "runs": len(run_ids), "quality_mode": workspace["quality_mode"]}
+    return {"id": str(campaign_id), "run_ids": run_ids, "quality_mode": workspace["quality_mode"]}
 
 
 @app.get("/api/v1/campaigns/{campaign_id}")
@@ -1508,13 +1845,21 @@ def dashboard(request: Request):
             """,
             (user["workspace_id"],),
         ).fetchone()["n"]
+        # A finding with severity none (an uncertain or safe result routed to review) is not counted as a finding.
         findings = conn.execute(
             """
             SELECT severity, count(*) AS n FROM findings
-            WHERE workspace_id = %s GROUP BY severity
+            WHERE workspace_id = %s AND severity <> 'none' AND status <> 'rejected' GROUP BY severity
             """,
             (user["workspace_id"],),
         ).fetchall()
+        confirmed = conn.execute(
+            """
+            SELECT count(*) AS n FROM findings
+            WHERE workspace_id = %s AND severity <> 'none' AND status = 'confirmed'
+            """,
+            (user["workspace_id"],),
+        ).fetchone()["n"]
         incidents = conn.execute(
             "SELECT count(*) AS n FROM incidents WHERE workspace_id = %s AND status = 'open'",
             (user["workspace_id"],),
@@ -1555,6 +1900,7 @@ def dashboard(request: Request):
         "pending_reviews": int(review),
         "open_incidents": int(incidents),
         "findings": {row["severity"]: int(row["n"]) for row in findings},
+        "confirmed_findings": int(confirmed),
         "campaigns": bars,
     }
 
@@ -1828,19 +2174,28 @@ def list_mappings(request: Request):
         seed_mappings(conn, user["workspace_id"])
         rows = conn.execute(
             """
-            SELECT id, attack_version_id, framework, control_id, mapping_version, source_uri
-            FROM control_mappings ORDER BY framework, mapping_version
+            SELECT DISTINCT ON (cm.id) cm.id, cm.attack_version_id, cm.framework, cm.control_id,
+                   cm.mapping_version, cm.source_uri, a.title AS attack_title
+            FROM control_mappings cm
+            LEFT JOIN attack_versions av ON av.id = cm.attack_version_id
+            LEFT JOIN attacks a ON a.id = av.attack_id
+            ORDER BY cm.id
             """
         ).fetchall()
+        rows = sorted(rows, key=lambda row: (row["framework"], row["control_id"], row["attack_title"] or "", row["mapping_version"]))
         gaps = coverage(conn, user["workspace_id"])
         conn.commit()
     return {
         "notice": "These citations are not a certification.",
         "gap_count": gaps["gap_count"],
         "gaps": gaps["gaps"],
+        "attack_count": gaps["attack_count"],
+        "pair_count": gaps["pair_count"],
+        "by_framework": gaps["by_framework"],
         "mappings": [
             {
                 "id": str(row["id"]),
+                "attack": row["attack_title"],
                 "attack_version_id": str(row["attack_version_id"]),
                 "framework": row["framework"],
                 "control_id": row["control_id"],
@@ -1938,9 +2293,16 @@ def get_report(report_id: uuid.UUID, request: Request, format: str = "json"):
     if row is None:
         raise _problem(404, "Report not found")
     text = get_text(row["artifact_ref"])
-    if format == "json":
+    if format == "json" and request.query_params.get("download") != "1":
         return json.loads(text)
-    return Response(content=text.encode("latin-1"), media_type="application/octet-stream")
+    media = {
+        "json": "application/json",
+        "pdf": "application/pdf",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(format, "application/octet-stream")
+    content = text.encode("utf-8") if format == "json" else text.encode("latin-1")
+    filename = f"adversa-report-{report_id}.{format}"
+    return Response(content=content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @app.post("/api/v1/findings/{finding_id}/remediations")

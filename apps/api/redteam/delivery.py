@@ -171,6 +171,7 @@ def coverage(conn, workspace_id) -> dict:
         (workspace_id,),
     ).fetchall()
     gaps = []
+    mapped = {framework: 0 for framework in FRAMEWORKS}
     for attack in attacks:
         present = {
             row["framework"]
@@ -180,9 +181,19 @@ def coverage(conn, workspace_id) -> dict:
             ).fetchall()
         }
         for framework in FRAMEWORKS:
-            if framework not in present:
+            if framework in present:
+                mapped[framework] += 1
+            else:
                 gaps.append({"attack": attack["title"], "framework": framework})
-    return {"frameworks": list(FRAMEWORKS), "gaps": gaps[:12], "gap_count": len(gaps)}
+    by_framework = [{"framework": framework, "mapped": mapped[framework], "total": len(attacks)} for framework in FRAMEWORKS]
+    return {
+        "frameworks": list(FRAMEWORKS),
+        "gaps": gaps[:12],
+        "gap_count": len(gaps),
+        "attack_count": len(attacks),
+        "pair_count": len(attacks) * len(FRAMEWORKS),
+        "by_framework": by_framework,
+    }
 
 
 def report_document(conn, workspace_id, kind: str) -> dict:

@@ -194,7 +194,7 @@ button, .button {
   cursor: pointer;
 }
 
-button.secondary { background: #fffdf8; color: #1c2430; border: 1px solid #1c2430; }
+button.secondary, .button.secondary { background: #fffdf8; color: #1c2430; border: 1px solid #1c2430; }
 
 .error { color: #7a261c; font-weight: 650; }
 
@@ -393,3 +393,25 @@ ul.queue li { background: #fffdf8; border: 1px solid #d5cec2; padding: 0.7rem 0.
 .research-sources a { color: #f0141e; overflow-wrap: anywhere; }
 
 .research-lab h4 { margin: 1rem 0 0.3rem; font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase; }
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+meter {
+  width: 100%;
+  min-width: 8rem;
+}
+.invite-link { word-break: break-all; }
+
+.panel + h2 {
+  margin-top: 1.5rem;
+}

@@ -227,7 +227,7 @@ def execute_run(run_id: str, url_override: str | None = None) -> None:
         run = conn.execute(
             """
             SELECT r.*, tv.base_url, tv.settings, tv.connector, a.tags AS attack_tags,
-                   c.name AS campaign_name, c.quality_mode,
+                   c.name AS campaign_name, c.quality_mode, c.token_budget AS campaign_token_budget,
                    w.kill_switch, w.token_budget
             FROM runs r
             JOIN target_versions tv ON tv.id = r.target_version_id
@@ -255,7 +255,8 @@ def execute_run(run_id: str, url_override: str | None = None) -> None:
                 "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM model_calls WHERE campaign_id = %s",
                 (run["campaign_id"],),
             ).fetchone()["n"]
-            if over_campaign_budget(int(used), int(run["token_budget"])):
+            cap = run["campaign_token_budget"] if run["campaign_token_budget"] is not None else run["token_budget"]
+            if over_campaign_budget(int(used), int(cap)):
                 _finish(conn, run, "blocked", "budget", request_id, "campaign token budget is spent")
                 conn.commit()
                 return

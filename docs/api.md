@@ -16,7 +16,16 @@ FastAPI. Base path `/api/v1`. JSON. Cookie session for the console. Bearer API t
 | Method | Path | Who | Behavior |
 | --- | --- | --- | --- |
 | `GET` | `/health` | public | Process up. No secrets |
-| `POST` | `/session` | credentials | Password login. No public signup |
+| `POST` | `/session` | credentials | Password login. Hosted: limited per email and per IP |
+| `POST` | `/onboarding` | public | Create a workspace and become its owner. Hosted: limited per IP and per day |
+| `GET` | `/demo` | public | Whether the demo sandbox is on |
+| `POST` | `/demo` | public | Private synthetic sandbox with a finished starter campaign. One-day session. Same limits as onboarding |
+| `POST` | `/session/workspace` | user | Switch the session to another workspace the user belongs to |
+| `POST` | `/members` | owner | Create an invite (email, role). Returns a one-time link. Creates no account and sets no password |
+| `GET` | `/members/invites` | owner | Invites and their status |
+| `POST` | `/invites/accept` | invited person | Signed in as the invited email, or a new person who sets their own password. Never adds an existing account without its own sign-in |
+| `POST` | `/campaigns/starter` | owner, operator | Starter campaign against Harbor Desk |
+| `GET` | `/reports/{id}?format=pdf\|docx\|json` | member | Download with a file name and content type |
 | `DELETE` | `/session` | user | |
 | `GET` | `/me` | user | User, workspace, roles |
 | `POST` | `/workspaces` | first owner, during onboarding | |

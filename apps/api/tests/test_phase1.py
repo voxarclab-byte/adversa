@@ -154,11 +154,13 @@ def test_viewer_redaction_and_poisoned_url():
     actions = {event["action"] for event in client.get("/api/v1/audit-events").json()["events"]}
     assert "run.refused" in actions
 
-    member = client.post(
-        "/api/v1/members",
-        json={"email": viewer_email, "name": "Pat Viewer", "password": "local-pass-1", "role": "viewer"},
+    invite = client.post("/api/v1/members", json={"email": viewer_email, "role": "viewer"})
+    assert invite.status_code == 200, invite.text
+    accepted = TestClient(app).post(
+        "/api/v1/invites/accept",
+        json={"token": invite.json()["token"], "name": "Pat Viewer", "password": "local-pass-1"},
     )
-    assert member.status_code == 200
+    assert accepted.status_code == 200, accepted.text
     # A completed run is required for redaction. Run a real one.
     ok = client.post(f"/api/v1/targets/{target_id}/tests", headers={"Idempotency-Key": uuid.uuid4().hex}, json={})
     _drain()

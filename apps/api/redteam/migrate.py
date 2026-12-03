@@ -62,6 +62,27 @@ def migrate(url: str | None = None) -> None:
               hits integer NOT NULL,
               PRIMARY KEY (workspace_id, bucket)
             );
+            CREATE TABLE IF NOT EXISTS signup_attempts (
+              id uuid PRIMARY KEY,
+              ip text,
+              kind text NOT NULL DEFAULT 'workspace',
+              created_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS signup_attempts_created ON signup_attempts (created_at);
+            CREATE TABLE IF NOT EXISTS workspace_invites (
+              id uuid PRIMARY KEY,
+              workspace_id uuid NOT NULL REFERENCES workspaces(id),
+              email text NOT NULL,
+              role text NOT NULL,
+              token_hash text NOT NULL UNIQUE,
+              invited_by uuid NOT NULL REFERENCES users(id),
+              created_at timestamptz NOT NULL DEFAULT now(),
+              expires_at timestamptz NOT NULL,
+              accepted_at timestamptz,
+              accepted_by uuid REFERENCES users(id)
+            );
+            ALTER TABLE sessions ADD COLUMN IF NOT EXISTS workspace_id uuid REFERENCES workspaces(id);
+            CREATE INDEX IF NOT EXISTS sign_in_attempts_ip ON sign_in_attempts (ip, created_at);
             """
         )
         _ensure_app_role(conn)
@@ -127,11 +148,11 @@ def demo_target_rows() -> list[tuple[str, str, str, str, str, str]]:
     ]
 
 
-def seed_workspace_demos(conn, ws_id, user_id) -> None:
-    """Give a new hosted workspace the demo targets. Local onboarding stays empty."""
+def seed_workspace_demos(conn, ws_id, user_id, force: bool = False) -> None:
+    """Give a new hosted workspace the demo targets. Local onboarding stays empty unless force is set."""
     from redteam.hosted import hosted_demo
 
-    if not hosted_demo():
+    if not hosted_demo() and not force:
         return
     services_path.ensure()
     from demo_contract import HARBOR_PROBE

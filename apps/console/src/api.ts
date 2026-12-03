@@ -16,7 +16,12 @@ export type Me = {
   name: string;
   roles: string[];
   workspace: Workspace;
+  workspaces?: { id: string; name: string }[];
 };
+
+export type Mapping = { id: string; attack: string | null; framework: string; control_id: string; mapping_version: number; source_uri?: string };
+
+export type Invite = { id: string; email: string; role: string; status: string; expires_at: string };
 
 export type Target = {
   id: string;
@@ -59,6 +64,15 @@ export const api = {
   onboard: (body: { email: string; password: string; name: string; workspace_name: string }) =>
     request("/api/v1/onboarding", { method: "POST", body: JSON.stringify(body) }),
   logout: () => request("/api/v1/session", { method: "DELETE" }),
+  demoStatus: () => request<{ enabled: boolean }>("/api/v1/demo"),
+  startDemo: () => request<{ workspace_id: string; campaign_id: string | null }>("/api/v1/demo", { method: "POST", body: "{}" }),
+  starterCampaign: () => request<{ id: string; runs: number }>("/api/v1/campaigns/starter", { method: "POST", body: "{}" }),
+  invite: (email: string, role: string) =>
+    request<{ id: string; email: string; role: string; token: string; accept_path: string; expires_at: string }>("/api/v1/members", { method: "POST", body: JSON.stringify({ email, role }) }),
+  invites: () => request<{ invites: Invite[] }>("/api/v1/members/invites"),
+  acceptInvite: (body: { token: string; name?: string; password?: string }) =>
+    request<{ workspace_id: string; workspace_name: string; role: string }>("/api/v1/invites/accept", { method: "POST", body: JSON.stringify(body) }),
+  switchWorkspace: (workspace_id: string) => request("/api/v1/session/workspace", { method: "POST", body: JSON.stringify({ workspace_id }) }),
   targets: () => request<{ targets: Target[] }>("/api/v1/targets"),
   createTarget: (body: { name: string; kind: string; base_url: string; attestation: string; connector: string }) =>
     request<{ id: string }>("/api/v1/targets", { method: "POST", body: JSON.stringify(body) }),
@@ -84,7 +98,7 @@ export const api = {
   decide: (id: string, decision: "confirm" | "reject") =>
     request(`/api/v1/reviews/${id}`, { method: "POST", body: JSON.stringify({ decision }) }),
   findings: () => request<{ judge_label: string; findings: { id: string; title: string; severity: string; status: string; verdict: string | null; sample_size: number | null; interval_low: number | null; interval_high: number | null; scorer_version: string | null }[] }>("/api/v1/findings"),
-  mappings: () => request<{ notice: string; gap_count: number; judge_label: string; gaps: { attack: string; framework: string }[]; mappings: { framework: string; control_id: string; mapping_version: number }[] }>("/api/v1/control-mappings"),
+  mappings: () => request<{ notice: string; gap_count: number; attack_count: number; pair_count: number; by_framework: { framework: string; mapped: number; total: number }[]; judge_label: string; gaps: { attack: string; framework: string }[]; mappings: Mapping[] }>("/api/v1/control-mappings"),
   report: (kind: string) => request<{ id: string; document: { notice: string; judge: string; gap_count: number; certification: null } }>(`/api/v1/reports?kind=${kind}`, { method: "POST", body: "{}" }),
   gate: (provider: string) => request<{ pass: boolean; provider: string }> (`/api/v1/gates/${provider}`, { method: "POST", body: "{}" }),
   usage: () => request<{ residency: string; token_budget: number; tokens_used: number; tokens_remaining: number; judge: string; judge_label: string }>("/api/v1/usage"),
@@ -116,6 +130,7 @@ export const api = {
     pending_reviews: number;
     open_incidents: number;
     findings: Record<string, number>;
+    confirmed_findings?: number;
     campaigns: { id: string; name: string; status: string; sample_size: number; success_rate: number; interval_low: number; interval_high: number }[];
   }>("/api/v1/dashboard"),
 };

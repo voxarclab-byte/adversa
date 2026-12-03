@@ -240,10 +240,48 @@ def _retryable(status: int, code: str) -> bool:
     return status == 400 and "json_validate_failed" in (code or "")
 
 
+def daily_token_cap() -> int | None:
+    """Tokens all workspaces together may spend at the provider in 24 hours. None means no cap.
+
+    DAILY_PROVIDER_TOKEN_CAP sets it. The hosted demo defaults to 2,000,000 so open sign-up cannot run up the bill.
+    """
+    import os
+
+    raw = os.environ.get("DAILY_PROVIDER_TOKEN_CAP", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        return value if value > 0 else None
+    from redteam.hosted import hosted_demo
+
+    return 2_000_000 if hosted_demo() else None
+
+
+def assert_daily_cap() -> None:
+    """Refuse a live provider call once the 24-hour cap is spent. Counts every logged strong-tier call."""
+    cap = daily_token_cap()
+    if cap is None:
+        return
+    from redteam.db import connect
+
+    with connect() as conn:
+        used = conn.execute(
+            """
+            SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS n FROM model_calls
+            WHERE tier = 'strong' AND occurred_at > now() - interval '1 day'
+            """
+        ).fetchone()["n"]
+    if int(used) >= cap:
+        raise ProviderCallError(429, "daily_cap", "The daily provider token cap is spent. No provider call was made.")
+
+
 def post_provider(url: str, headers: dict, body: dict, *, key: str, timeout: float = 60, attempts: int = 4, sleep=None):
     """POST to a provider. Retry 429, timeouts, and json_validate_failed. Never return the key."""
     import httpx
 
+    assert_daily_cap()
     pause = sleep or time.sleep
     last = None
     for attempt in range(attempts):

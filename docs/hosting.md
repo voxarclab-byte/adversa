@@ -59,6 +59,20 @@ Set these on the Vercel project for Production. Do not paste them into git.
 
 Do not set `REDIS_URL`. With `JOB_BACKEND=postgres`, or with `REDIS_URL` unset, the per-minute rate limit uses the `rate_buckets` table.
 
+Limits for open sign-up and spending. All are optional. The defaults apply when the deployment is hosted.
+
+| Name | Default | What it limits |
+| --- | --- | --- |
+| `DAILY_PROVIDER_TOKEN_CAP` | `2000000` | Provider tokens, all workspaces together, in any 24 hours. Once spent, no provider call is made until the window moves. **[COST]** |
+| `SIGNUP_LIMIT_PER_IP_HOUR` | `5` | New workspaces and demo sandboxes from one IP address in an hour |
+| `SIGNUP_LIMIT_PER_DAY` | `200` | New workspaces and demo sandboxes, whole site, per day |
+| `SIGN_IN_IP_LIMIT` | `30` | Sign-in attempts from one IP address in 10 minutes, across all emails |
+| `DEMO_SANDBOX` | on when hosted | `0` turns off the Try the demo button. `1` turns it on in a local run |
+
+Each Try the demo click creates a synthetic sandbox workspace and runs a 16-sample starter campaign inline. With a provider key set, those 16 judge calls count toward `DAILY_PROVIDER_TOKEN_CAP`.
+
+The site sends an enforced Content-Security-Policy for framing, base URI, form targets, and plugins, and a report-only policy for scripts and styles. Move the report-only policy to enforced after checking the Android app: Capacitor's Android bridge can inject an inline script, which `script-src 'self'` would block.
+
 Optional: `SIGN_IN_LIMIT` (default 8), `HOSTED_CAMPAIGN_TOKEN_CAP` (default 50000), `HOSTED_DEMO_ORIGINS` (extra demo hosts, comma-separated), `DRAIN_BATCH` (default 20), `DRAIN_BUDGET_SECONDS` (default 45), `DRAIN_INLINE_SECONDS` (default 8).
 
 ## Deployment Protection

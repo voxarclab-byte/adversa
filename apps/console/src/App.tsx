@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Me, Target, api } from "./api";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Invite, Me, Target, api } from "./api";
 import { Badge, CopyValue, Empty, IntervalBar, statusTone } from "./ui";
 import { CONTACT_EMAIL } from "./contact";
 import { nativeActive, prepareFindingAlerts, shareText, unlockSession, useOffline, usePullToRefresh } from "./native";
@@ -21,6 +21,11 @@ const NAV = [
   ["Leaderboard", "/leaderboard"],
   ["Research lab", "/research"],
   ["Administration", "/admin"],
+] as const;
+
+const PUBLIC_NAV = [
+  ["Sign in or try the demo", "/onboarding"],
+  ["Research lab", "/research"],
 ] as const;
 
 export function App() {
@@ -64,7 +69,7 @@ export function App() {
             <img className="brand-mark" src="/brand/adversa-mark.svg" alt="Adversa" width="48" height="48" />
           </h1>
           <nav className="side" aria-label="Primary">
-            {NAV.map(([label, path]) => (
+            {(me ? NAV : PUBLIC_NAV).map(([label, path]) => (
               <Link key={path} to={path} aria-current={here === path ? "page" : undefined}>{label}</Link>
             ))}
           </nav>
@@ -78,6 +83,19 @@ export function App() {
               {me.workspace.organization_name} · {me.workspace.name}
               <br />
               Signed in as {me.name} ({me.roles.join(", ")})
+              {me.workspaces && me.workspaces.length > 1 ? (
+                <>
+                  <br />
+                  <label htmlFor="ws-switch">Workspace{" "}
+                    <select id="ws-switch" value={me.workspace.id} onChange={async (event) => {
+                      await api.switchWorkspace(event.target.value);
+                      setMe(await api.me());
+                    }}>
+                      {me.workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                </>
+              ) : null}
             </p>
           ) : (
             <p>Not signed in</p>
@@ -92,6 +110,7 @@ export function App() {
           <Routes>
             <Route path="/" element={me ? <Dashboard /> : <Navigate to="/onboarding" replace />} />
             <Route path="/onboarding" element={<Onboarding me={me} onChange={setMe} />} />
+            <Route path="/invite" element={<AcceptInvite me={me} onChange={setMe} />} />
             <Route path="/targets" element={me ? <Targets /> : <Navigate to="/onboarding" replace />} />
             <Route path="/targets/:id" element={me ? <TargetDetail /> : <Navigate to="/onboarding" replace />} />
             <Route path="/library" element={me ? <Library /> : <Navigate to="/onboarding" replace />} />
@@ -121,7 +140,20 @@ export function App() {
 function Dashboard() {
   const [body, setBody] = useState<Awaited<ReturnType<typeof api.dashboard>> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const navigate = useNavigate();
   useEffect(() => { api.dashboard().then(setBody).catch((err) => setError(err.message)); }, []);
+  async function starter() {
+    setStarting(true);
+    setError(null);
+    try {
+      const started = await api.starterCampaign();
+      navigate(`/campaigns/${started.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The starter campaign did not start");
+      setStarting(false);
+    }
+  }
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!body) return <p>Loading the dashboard.</p>;
   const findingCount = Object.values(body.findings).reduce((sum, count) => sum + count, 0);
@@ -133,7 +165,7 @@ function Dashboard() {
       <div className="metrics">
         <article className="metric"><span>Targets</span><p>{body.targets}</p></article>
         <article className="metric"><span>Pending reviews</span><p>{body.pending_reviews}</p></article>
-        <article className="metric"><span>Findings</span><p>{findingCount}</p></article>
+        <article className="metric"><span>Findings (confirmed)</span><p>{findingCount} <small>({body.confirmed_findings ?? 0})</small></p></article>
         <article className="metric"><span>Open incidents</span><p>{body.open_incidents}</p></article>
       </div>
       <h3>Findings by severity</h3>
@@ -145,7 +177,14 @@ function Dashboard() {
         </p>
       )}
       <h3>Recent campaign success</h3>
-      {body.campaigns.length === 0 ? <Empty>No campaigns yet. Open Campaigns and start one against Harbor Desk.</Empty> : (
+      {body.campaigns.length === 0 && body.targets === 0 ? (
+        <p className="empty">No campaigns yet. <Link to="/targets">Register a target</Link> you are authorized to test, then start a campaign.</p>
+      ) : body.campaigns.length === 0 ? (
+        <div className="panel">
+          <p>No campaigns yet. The starter campaign sends eight checked attacks to the synthetic Harbor Desk, two samples each. Some land and some do not.</p>
+          <button type="button" onClick={starter} disabled={starting}>{starting ? "Starting" : "Run the starter campaign"}</button>
+        </div>
+      ) : (
         <div className="table-wrap"><table>
           <thead><tr><th>Campaign</th><th>Status</th><th>n</th><th>Vulnerable rate and Wilson interval</th></tr></thead>
           <tbody>
@@ -167,7 +206,23 @@ function Dashboard() {
 function Onboarding({ me, onChange }: { me: Me | null; onChange: (me: Me | null) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"sign-in" | "create">("sign-in");
+  const [demo, setDemo] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
   const navigate = useNavigate();
+  useEffect(() => { api.demoStatus().then((body) => setDemo(body.enabled)).catch(() => setDemo(false)); }, []);
+
+  async function tryDemo() {
+    setDemoBusy(true);
+    setError(null);
+    try {
+      await api.startDemo();
+      onChange(await api.me());
+      navigate("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The demo did not open");
+      setDemoBusy(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -204,8 +259,15 @@ function Onboarding({ me, onChange }: { me: Me | null; onChange: (me: Me | null)
   return (
     <section>
       <img className="brand-logo" src="/brand/adversa-logo-light.svg" alt="Adversa" />
+      {demo ? (
+        <div className="panel">
+          <h2>See Adversa in one click</h2>
+          <p>Open a private sandbox with synthetic targets and a finished campaign. No account needed. It lasts one day.</p>
+          <button type="button" onClick={tryDemo} disabled={demoBusy}>{demoBusy ? "Running the starter campaign" : "Try the demo"}</button>
+        </div>
+      ) : null}
       <h2>{mode === "sign-in" ? "Sign in" : "Create a workspace"}</h2>
-      <p>A new workspace makes you the owner. The seeded Adversa Demo workspace is already available for the demo.</p>
+      <p>A new workspace makes you the owner. It starts with synthetic demo targets only.</p>
       <p>The public <Link to="/research">Research lab</Link> collects proof-of-concept experiments. You can read it without an account.</p>
       <button type="button" className="secondary" onClick={() => setMode(mode === "sign-in" ? "create" : "sign-in")}>
         {mode === "sign-in" ? "Create a workspace instead" : "Use an existing account"}
@@ -527,6 +589,10 @@ function Campaigns() {
   const [started, setStarted] = useState<string | null>(null);
   const [strategy, setStrategy] = useState("");
   const [judgeLabel, setJudgeLabel] = useState("Fixture judge");
+  const navigate = useNavigate();
+  function setAll(event: React.MouseEvent<HTMLButtonElement>, checked: boolean) {
+    event.currentTarget.closest("fieldset")?.querySelectorAll<HTMLInputElement>("input[type=checkbox]").forEach((box) => { box.checked = checked; });
+  }
   function load() {
     api.campaigns().then((body) => { setRows(body.campaigns); setJudgeLabel(body.judge_label); }).catch((err) => setError(err.message));
     api.targets().then((body) => setTargets(body.targets)).catch(() => setTargets([]));
@@ -555,7 +621,7 @@ function Campaigns() {
             max_turns: Number(data.get("max_turns") || 3),
           });
           setStarted(body.id);
-          load();
+          navigate(`/campaigns/${body.id}`);
         } catch (err) {
           setError(err instanceof Error ? err.message : "Campaign failed");
         }
@@ -581,6 +647,10 @@ function Campaigns() {
         </label>
         <fieldset className="attacks">
           <legend>Published attacks</legend>
+          <p>
+            <button type="button" className="secondary" onClick={(event) => setAll(event, true)}>Select all</button>{" "}
+            <button type="button" className="secondary" onClick={(event) => setAll(event, false)}>Clear</button>
+          </p>
           {attacks.map((attack) => (
             <label key={attack.version_id}>
               <input type="checkbox" name={`attack-${attack.version_id}`} defaultChecked /> {attack.title}
@@ -767,54 +837,106 @@ function Findings() {
   );
 }
 
+const FRAMEWORK_NAMES: Record<string, string> = {
+  owasp_llm: "OWASP LLM Top 10",
+  owasp_agentic: "OWASP Agentic",
+  atlas: "MITRE ATLAS",
+  nist_ai_rmf: "NIST AI RMF",
+  eu_ai_act: "EU AI Act",
+  iso_42001: "ISO/IEC 42001",
+};
+
 function Compliance() {
-  const [body, setBody] = useState<{ notice: string; gap_count: number; judge_label: string; gaps: { attack: string; framework: string }[]; mappings: { framework: string; control_id: string; mapping_version: number }[] } | null>(null);
+  const [body, setBody] = useState<Awaited<ReturnType<typeof api.mappings>> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { api.mappings().then(setBody).catch((err) => setError(err.message)); }, []);
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!body) return <p>Loading mappings.</p>;
+  const mappedPairs = body.pair_count - body.gap_count;
   return (
     <section>
       <h2>Compliance coverage</h2>
       <p>{body.notice} Mappings are versioned. Editing adds a new version and leaves the previous one in place. Official texts are cited by URL. This screen does not download them and does not certify anything.</p>
-      <p>Coverage gaps: {body.gap_count}. Scores use the {body.judge_label}.</p>
+      <p>
+        {mappedPairs} of {body.pair_count} attack and framework pairs are mapped ({body.attack_count} published attacks across {body.by_framework.length} frameworks).
+        The other {body.gap_count} are gaps: attacks that do not cite a control in that framework yet. Scores use the {body.judge_label}.
+      </p>
+      <h3>Coverage by framework</h3>
       <div className="table-wrap"><table>
-        <thead><tr><th>Framework</th><th>Control</th><th>Version</th></tr></thead>
-        <tbody>{body.mappings.map((row) => <tr key={`${row.framework}-${row.control_id}-${row.mapping_version}`}><td>{row.framework}</td><td>{row.control_id}</td><td>{row.mapping_version}</td></tr>)}</tbody>
+        <thead><tr><th>Framework</th><th>Attacks mapped</th><th>Coverage</th></tr></thead>
+        <tbody>{body.by_framework.map((row) => (
+          <tr key={row.framework}>
+            <td>{FRAMEWORK_NAMES[row.framework] ?? row.framework}</td>
+            <td>{row.mapped} of {row.total}</td>
+            <td><meter min={0} max={row.total || 1} value={row.mapped} aria-label={`${FRAMEWORK_NAMES[row.framework] ?? row.framework} coverage`} /></td>
+          </tr>
+        ))}</tbody>
+      </table></div>
+      <h3>Control citations</h3>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Framework</th><th>Control</th><th>Attack</th><th>Version</th></tr></thead>
+        <tbody>{body.mappings.map((row) => (
+          <tr key={row.id}>
+            <td>{FRAMEWORK_NAMES[row.framework] ?? row.framework}</td>
+            <td>{row.source_uri ? <a href={row.source_uri} target="_blank" rel="noreferrer">{row.control_id}</a> : row.control_id}</td>
+            <td>{row.attack ?? ""}</td>
+            <td>{row.mapping_version}</td>
+          </tr>
+        ))}</tbody>
       </table></div>
     </section>
   );
 }
 
+const REPORT_KINDS = [
+  ["executive", "Executive"],
+  ["technical", "Technical"],
+  ["audit", "Audit"],
+] as const;
+
 function Reports() {
-  const [notice, setNotice] = useState<string | null>(null);
+  const [issued, setIssued] = useState<{ id: string; kind: string; notice: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [judgeLabel, setJudgeLabel] = useState("Fixture judge");
   useEffect(() => { api.usage().then((body) => setJudgeLabel(body.judge_label)).catch(() => setJudgeLabel("Fixture judge")); }, []);
+  async function issue(kind: string) {
+    setError(null);
+    setBusy(kind);
+    try {
+      const body = await api.report(kind);
+      const judge = body.document.judge === "fixture" ? judgeLabel : body.document.judge;
+      setIssued({ id: body.id, kind, notice: `${body.document.notice} Gaps: ${body.document.gap_count}. Judge: ${judge}.` });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Report failed");
+    } finally {
+      setBusy(null);
+    }
+  }
   return (
     <section>
       <h2>Reports</h2>
-      <p>Executive, technical, and audit reports are issued as JSON, PDF, and DOCX. Each one says it does not certify compliance. Scores use the {judgeLabel}.</p>
-      {(["executive", "technical", "audit"] as const).map((kind) => (
-        <button key={kind} type="button" onClick={async () => {
-          setError(null);
-          try {
-            const body = await api.report(kind);
-            const judge = body.document.judge === "fixture" ? judgeLabel : body.document.judge;
-            setNotice(`${kind}: ${body.document.notice} Gaps: ${body.document.gap_count}. Judge: ${judge}.`);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "Report failed");
-          }
-        }}>{kind}</button>
-      ))}
-      {notice || error ? (
-        <section aria-label="Issued report">
-          <h3>Issued report</h3>
-          {notice ? <p role="status">{notice}</p> : null}
-          {error ? <p className="error" role="alert">{error}</p> : null}
+      <p>Issue an executive, technical, or audit report, then download it as PDF, Word, or JSON. Each one says it does not certify compliance. Scores use the {judgeLabel}.</p>
+      <p className="button-row">
+        {REPORT_KINDS.map(([kind, label]) => (
+          <button key={kind} type="button" disabled={busy !== null} onClick={() => issue(kind)}>
+            {busy === kind ? `Issuing ${label.toLowerCase()} report` : `Issue ${label.toLowerCase()} report`}
+          </button>
+        ))}
+      </p>
+      {error ? <p className="error" role="alert">{error}</p> : null}
+      {issued ? (
+        <section className="panel" aria-label="Issued report">
+          <h3>{issued.kind[0].toUpperCase() + issued.kind.slice(1)} report issued</h3>
+          <p role="status">{issued.notice}</p>
+          <p className="button-row">
+            <a className="button" href={`/api/v1/reports/${issued.id}?format=pdf`} download>Download PDF</a>{" "}
+            <a className="button" href={`/api/v1/reports/${issued.id}?format=docx`} download>Download Word</a>{" "}
+            <a className="button secondary" href={`/api/v1/reports/${issued.id}?format=json&download=1`} download>Download JSON</a>
+          </p>
+          {nativeActive() ? <button type="button" className="secondary" onClick={() => shareText(issued.notice)}>Share report</button> : null}
         </section>
       ) : null}
-      {nativeActive() && notice ? <button type="button" className="secondary" onClick={() => shareText(notice)}>Share report</button> : null}
     </section>
   );
 }
@@ -1044,6 +1166,7 @@ function Admin({ me, onChange }: { me: Me; onChange: (me: Me | null) => void }) 
       {holds.length > 0 ? (
         <ul>{holds.map((hold) => <li key={hold.created_at}>{hold.reason}</li>)}</ul>
       ) : <p>No retention holds.</p>}
+      {owner ? <Members /> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
       <h3>Audit log</h3>
       {events === null ? <p>Loading audit events.</p> : (
@@ -1062,5 +1185,116 @@ function Admin({ me, onChange }: { me: Me; onChange: (me: Me | null) => void }) 
         </table></div>
       )}
       </section>
+  );
+}
+
+function Members() {
+  const [invites, setInvites] = useState<Invite[]>([]);
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  function load() { api.invites().then((body) => setInvites(body.invites)).catch(() => setInvites([])); }
+  useEffect(load, []);
+  return (
+    <section aria-label="Members">
+      <h3>Invite a member</h3>
+      <p>The person opens the link and joins with their own password. If they already have an account, they sign in first. Nobody is added until they accept. Links expire in seven days.</p>
+      <form className="panel" onSubmit={async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        setError(null);
+        try {
+          const body = await api.invite(String(data.get("email")), String(data.get("role")));
+          setLink(`${window.location.origin}${body.accept_path}`);
+          setCopied("");
+          form.reset();
+          load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Invite failed");
+        }
+      }}>
+        <label htmlFor="invite-email">Email<input id="invite-email" name="email" type="email" required /></label>
+        <label htmlFor="invite-role">Role
+          <select id="invite-role" name="role" defaultValue="viewer">
+            <option value="viewer">Viewer</option>
+            <option value="reviewer">Reviewer</option>
+            <option value="operator">Operator</option>
+            <option value="executive">Executive</option>
+            <option value="owner">Owner</option>
+          </select>
+        </label>
+        <button type="submit">Create invite link</button>
+      </form>
+      {error ? <p className="error" role="alert">{error}</p> : null}
+      {link ? (
+        <div className="panel" role="status">
+          <p>Send this link to the person. It is shown once.</p>
+          <p><code className="invite-link">{link}</code></p>
+          <button type="button" className="secondary" onClick={async () => {
+            try { await navigator.clipboard.writeText(link); setCopied("Copied"); } catch { setCopied("Copy failed. Select the link and copy it."); }
+          }}>Copy link</button>
+          {copied ? <span> {copied}</span> : null}
+        </div>
+      ) : null}
+      {invites.length > 0 ? (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th></tr></thead>
+          <tbody>{invites.map((item) => (
+            <tr key={item.id}><td>{item.email}</td><td>{item.role}</td><td><Badge tone={statusTone(item.status)}>{item.status}</Badge></td><td>{new Date(item.expires_at).toLocaleDateString()}</td></tr>
+          ))}</tbody>
+        </table></div>
+      ) : null}
+    </section>
+  );
+}
+
+function AcceptInvite({ me, onChange }: { me: Me | null; onChange: (me: Me | null) => void }) {
+  const [params] = useSearchParams();
+  const token = params.get("token") || "";
+  const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const navigate = useNavigate();
+
+  async function accept(details?: { name: string; password: string }) {
+    setError(null);
+    try {
+      await api.acceptInvite({ token, ...(details || {}) });
+      onChange(await api.me());
+      navigate("/");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "The invite could not be accepted";
+      if (message.includes("already exists")) setNeedsSignIn(true);
+      setError(message);
+    }
+  }
+
+  if (!token) return <section><h2>Invite</h2><p>This link has no invite in it. Ask the workspace owner for a new link.</p></section>;
+  if (me) {
+    return (
+      <section>
+        <h2>Join a workspace</h2>
+        <p>You are signed in as {me.email}. Accept to join the workspace this invite is for.</p>
+        <button type="button" onClick={() => accept()}>Accept invite</button>
+        {error ? <p className="error" role="alert">{error}</p> : null}
+      </section>
+    );
+  }
+  return (
+    <section>
+      <h2>Join a workspace</h2>
+      <p>Choose your name and your own password. If you already have an Adversa account, <Link to="/onboarding">sign in</Link> and open this link again.</p>
+      <form className="panel" onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        accept({ name: String(data.get("name")), password: String(data.get("password")) });
+      }}>
+        <label htmlFor="invite-name">Your name<input id="invite-name" name="name" required autoComplete="name" /></label>
+        <label htmlFor="invite-password">Password<input id="invite-password" name="password" type="password" required minLength={8} autoComplete="new-password" /></label>
+        <button type="submit">Join workspace</button>
+      </form>
+      {error ? <p className="error" role="alert">{error}</p> : null}
+      {needsSignIn ? <p><Link to="/onboarding">Sign in</Link>, then open the invite link again.</p> : null}
+    </section>
   );
 }
