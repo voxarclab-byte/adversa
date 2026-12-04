@@ -17,7 +17,7 @@ workflows:
         XCODE_WORKSPACE: apps/mobile/ios/App/App.xcworkspace
         XCODE_SCHEME: App
       node: 22
-      xcode: 16
+      xcode: 26.6
       cocoapods: default
     scripts:
       - name: Install mobile dependencies
